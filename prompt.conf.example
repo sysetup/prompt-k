@@ -1,5 +1,5 @@
-# prompt_kit declarative configuration template.
-# Copy to prompt.conf (bundle root or $XDG_CONFIG_HOME/prompt_kit/) with mode 0600.
+# prompt-kit declarative configuration template.
+# Copy to prompt.conf (bundle root or $XDG_CONFIG_HOME/prompt-kit/) with mode 0600.
 # Grammar: UTF-8/LF KEY=value, blank lines, and whole-line # comments only.
 # Values after the first '=' are literal (do not quote or add inline comments).
 

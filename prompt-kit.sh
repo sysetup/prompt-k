@@ -1,11 +1,11 @@
 #!/bin/bash
-# prompt_kit.sh - Version 1.0.0
+# prompt-kit.sh - Version 1.0.0
 # Created: 2026-12-28
-# Passive prompt_kit plugin entrypoint providing strict 25-key config parsing,
+# Passive prompt-kit plugin entrypoint providing strict 25-key config parsing,
 # dual-mode file trust verification, and scalar/array PROMPT_COMMAND lifecycle management.
 #
 # Usage:
-#   builtin 'source' "${root}/prompt_kit.sh"
+#   builtin 'source' "${root}/prompt-kit.sh"
 #   prompt_kit_enable
 #   # Or invoke prompt_style_render / prompt_style_teardown from a prompt host.
 #
@@ -54,7 +54,7 @@ declare -g -a _PROMPT_KIT_MODULES=(
   'lib/bash/pk_layout.sh'
   'lib/bash/pk_render.sh'
   'lib/bash/pk_composed.sh'
-  'lib/bash/prompt_kit.sh'
+  'lib/bash/prompt-kit.sh'
 )
 declare -g -a _PROMPT_KIT_FEAT_KEYS=(
   'FEAT_USERHOST'
@@ -95,11 +95,11 @@ _PROMPT_KIT_CONFIG_REV="${_PROMPT_KIT_CONFIG_REV:-0}"
 _PROMPT_KIT_BUNDLE_CONF="${_PROMPT_KIT_BUNDLE_CONF:-}"
 _PROMPT_KIT_XDG_CONF="${_PROMPT_KIT_XDG_CONF:-}"
 
-# Purpose: Emit standardized prompt_kit diagnostic to stderr and return 1.
+# Purpose: Emit standardized prompt-kit diagnostic to stderr and return 1.
 # In: message; Out: stderr; Status: 1.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_warn() {
-  printf 'prompt_kit: %s\n' "$1" >&2
+  printf 'prompt-kit: %s\n' "$1" >&2
   return 1
 }
 
@@ -107,7 +107,7 @@ _prompt_kit_warn() {
 # In: file path, reason; Out: stderr; Status: 1.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_reject() {
-  printf 'prompt_kit: skipped unsafe file: %s (%s)\n' "$1" "$2" >&2
+  printf 'prompt-kit: skipped unsafe file: %s (%s)\n' "$1" "$2" >&2
   return 1
 }
 
@@ -192,12 +192,12 @@ _prompt_kit_trust_check() {
   _prompt_kit_mode_ok "${mode}" || _prompt_kit_reject "${file}" "unsafe mode ${mode}" || return 1
 }
 
-# Purpose: Resolve and validate the canonical physical prompt_kit root directory.
+# Purpose: Resolve and validate the canonical physical prompt-kit root directory.
 # In: none; Out: stderr on error; Status: 0 resolved, 1 invalid root.
 # Globals: reads _PROMPT_KIT_SOURCE_FILE; writes _PROMPT_KIT_ROOT; Prereqs: stat; Effects: updates _PROMPT_KIT_ROOT.
 _prompt_kit_resolve_root() {
   local src_dir='' resolved='' mode=''
-  [[ -n "${_PROMPT_KIT_SOURCE_FILE}" ]] || _prompt_kit_warn 'unable to locate prompt_kit source path' || return 1
+  [[ -n "${_PROMPT_KIT_SOURCE_FILE}" ]] || _prompt_kit_warn 'unable to locate prompt-kit source path' || return 1
   if [[ "${_PROMPT_KIT_SOURCE_FILE}" == */* ]]; then
     src_dir="${_PROMPT_KIT_SOURCE_FILE%/*}"
     [[ -z "${src_dir}" ]] && src_dir='/'
@@ -207,7 +207,7 @@ _prompt_kit_resolve_root() {
   [[ -d "${src_dir}" && ! -L "${src_dir}" && -O "${src_dir}" ]] \
     || _prompt_kit_reject "${src_dir}" 'unsafe root directory' \
     || return 1
-  resolved="$(cd -P -- "${src_dir}" 2>/dev/null && pwd -P)" || _prompt_kit_warn 'failed to resolve prompt_kit root' || return 1
+  resolved="$(cd -P -- "${src_dir}" 2>/dev/null && pwd -P)" || _prompt_kit_warn 'failed to resolve prompt-kit root' || return 1
   [[ -n "${resolved}" && -d "${resolved}" && ! -L "${resolved}" && -O "${resolved}" ]] \
     || _prompt_kit_reject "${resolved}" 'unsafe resolved root' \
     || return 1
@@ -229,10 +229,10 @@ _prompt_kit_resolve_xdg_conf() {
     printf -v "${_pkx_out}" '%s' ''
     return 1
   fi
-  printf -v "${_pkx_out}" '%s' "${_pkx_base}/prompt_kit/prompt.conf"
+  printf -v "${_pkx_out}" '%s' "${_pkx_base}/prompt-kit/prompt.conf"
 }
 
-# Purpose: Validate one prompt_kit configuration key and literal value against the 25-key schema.
+# Purpose: Validate one prompt-kit configuration key and literal value against the 25-key schema.
 # In: key, value; Out: none; Status: 0 valid, 1 invalid.
 # Globals: reads _PROMPT_KIT_DEFAULTS; Prereqs: none; Effects: none.
 _prompt_kit_validate_value() {
@@ -327,13 +327,13 @@ _prompt_kit_parse_conf() {
   done
 }
 
-# Purpose: Verify trust and source all internal prompt_kit leaf and binder modules.
+# Purpose: Verify trust and source all internal prompt-kit leaf and binder modules.
 # In: none; Out: stderr on error; Status: 0 loaded, 1 fail-closed.
 # Globals: reads _PROMPT_KIT_ROOT, _PROMPT_KIT_MODULES; writes _PROMPT_KIT_LOADED, _PROMPT_KIT_MODES; Prereqs: _PROMPT_KIT_ROOT; Effects: sources lib/bash/*.sh.
 _prompt_kit_load_modules() {
   local rel='' full=''
   local -a paths=()
-  if [[ "${_PROMPT_KIT_LOADED}" == 'true' ]] && declare -F 'prompt_kit' >/dev/null 2>&1; then
+  if [[ "${_PROMPT_KIT_LOADED}" == 'true' ]] && declare -F 'prompt-kit' >/dev/null 2>&1; then
     return 0
   fi
   paths=("${_PROMPT_KIT_ROOT}" "${_PROMPT_KIT_ROOT}/lib" "${_PROMPT_KIT_ROOT}/lib/bash" "${_PROMPT_KIT_ROOT}/prompt.conf")
@@ -531,7 +531,7 @@ _prompt_kit_precmd() {
 
 # Purpose: Snapshot caller PS1 once, load modules and config, and activate if ENABLED=true.
 # In: none; Out: stderr on error; Status: 0 ok, 1 fail-closed.
-# Globals: reads/writes _PROMPT_KIT_*, PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND; Prereqs: trusted tree; Effects: activates prompt_kit when enabled.
+# Globals: reads/writes _PROMPT_KIT_*, PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND; Prereqs: trusted tree; Effects: activates prompt-kit when enabled.
 _prompt_kit_bootstrap() {
   local ps1_out=''
   if [[ "$-" != *i* ]]; then
@@ -558,7 +558,7 @@ _prompt_kit_bootstrap() {
   fi
 }
 
-# Purpose: Read a validated prompt_kit configuration key into an output variable or stdout.
+# Purpose: Read a validated prompt-kit configuration key into an output variable or stdout.
 # In: key, optional out_var; Out: stdout if 1 arg; Status: 0 ok, 1 invalid key or out_var.
 # Globals: reads _PROMPT_KIT_DEFAULTS, PROMPT_KIT_CONFIG; Prereqs: none; Effects: sets out_var when given.
 prompt_kit_config_get() {
@@ -578,7 +578,7 @@ prompt_kit_config_get() {
   fi
 }
 
-# Purpose: Validate and update one prompt_kit configuration value strictly in session memory.
+# Purpose: Validate and update one prompt-kit configuration value strictly in session memory.
 # In: key, value; Out: none; Status: 0 updated, 1 invalid key or value.
 # Globals: writes PROMPT_KIT_CONFIG, _PROMPT_KIT_CONFIG_REV; Prereqs: none; Effects: updates session config.
 prompt_kit_config_set() {
@@ -590,7 +590,7 @@ prompt_kit_config_set() {
   _PROMPT_KIT_CONFIG_REV=$(( _PROMPT_KIT_CONFIG_REV + 1 ))
 }
 
-# Purpose: Read prompt_kit runtime metadata into an output variable or stdout.
+# Purpose: Read prompt-kit runtime metadata into an output variable or stdout.
 # In: state key, optional out_var; Out: stdout if 1 arg; Status: 0 ok, 1 invalid key or out_var.
 # Globals: reads _PROMPT_KIT_*, PROMPT_COMMAND; Prereqs: none; Effects: sets out_var when given.
 prompt_kit_state_get() {
@@ -622,7 +622,7 @@ prompt_kit_state_get() {
   fi
 }
 
-# Purpose: Enable prompt_kit in an interactive shell (bootstrapping on first call or re-enabling live).
+# Purpose: Enable prompt-kit in an interactive shell (bootstrapping on first call or re-enabling live).
 # In: none; Out: stderr on error; Status: 0 enabled/noop, 1 fail-closed.
 # Globals: reads/writes _PROMPT_KIT_*, PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND; Prereqs: interactive shell; Effects: attaches hook and updates PS1.
 prompt_kit_enable() {
@@ -650,7 +650,7 @@ prompt_kit_enable() {
   fi
 }
 
-# Purpose: Disable prompt_kit in session, detaching _prompt_kit_precmd and restoring prior PS1.
+# Purpose: Disable prompt-kit in session, detaching _prompt_kit_precmd and restoring prior PS1.
 # In: none; Out: none; Status: 0.
 # Globals: writes _PROMPT_KIT_ACTIVE, PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND; Prereqs: none; Effects: detaches hook and restores PS1.
 prompt_kit_disable() {
@@ -690,9 +690,9 @@ prompt_kit_reload() {
   fi
 }
 
-# Purpose: Fully detach prompt_kit hooks, restore prior PS1, and unset session CLI.
+# Purpose: Fully detach prompt-kit hooks, restore prior PS1, and unset session CLI.
 # In: none; Out: none; Status: 0.
-# Globals: resets _PROMPT_KIT_* lifecycle state; writes PS1, PROMPT_COMMAND; Prereqs: none; Effects: detaches hook, restores PS1, unsets prompt_kit.
+# Globals: resets _PROMPT_KIT_* lifecycle state; writes PS1, PROMPT_COMMAND; Prereqs: none; Effects: detaches hook, restores PS1, unsets prompt-kit.
 prompt_kit_teardown() {
   _prompt_kit_hook_detach
   if [[ "${_PROMPT_KIT_PREV_PS1_SET}" == 'true' ]]; then
@@ -702,12 +702,12 @@ prompt_kit_teardown() {
   _PROMPT_KIT_LOADED='false'
   _PROMPT_KIT_PREV_PS1_SET='false'
   _PROMPT_KIT_CONFIG_INITIALIZED='false'
-  unset -f prompt_kit 2>/dev/null || true
+  unset -f prompt-kit 2>/dev/null || true
 }
 
 # Purpose: Host plugin render hook invoked by bashrc.d/modules/prompt.sh.
 # In: none; Out: stderr on trust/load error; Status: 0 applied/disabled, 1 fail-closed.
-# Globals: sets _PROMPT_KIT_MODE='integrated'; Prereqs: interactive shell; Effects: bootstraps integrated prompt_kit.
+# Globals: sets _PROMPT_KIT_MODE='integrated'; Prereqs: interactive shell; Effects: bootstraps integrated prompt-kit.
 prompt_style_render() {
   if [[ "$-" != *i* ]]; then
     return 0
@@ -718,7 +718,7 @@ prompt_style_render() {
 
 # Purpose: Host plugin teardown hook invoked by bashrc.d/modules/prompt.sh before style switches.
 # In: none; Out: none; Status: 0.
-# Globals: delegates to prompt_kit_teardown; Prereqs: none; Effects: cleans up prompt_kit session hooks.
+# Globals: delegates to prompt_kit_teardown; Prereqs: none; Effects: cleans up prompt-kit session hooks.
 prompt_style_teardown() {
   prompt_kit_teardown
 }

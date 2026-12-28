@@ -1,4 +1,4 @@
-# prompt_kit
+# prompt-kit
 
 ```text
    ____             __
@@ -12,7 +12,7 @@
 
 [SYSETUP.COM](https://sysetup.com) · [Architecture](#architecture) · [Installation](#installation) · [Session CLI](#interactive-session-control) · [Configuration](#configuration) · [Clean removal](#clean-removal) · [License](#documentation-contacts-and-license)
 
-Decoupled modular GNU Bash `5.2+` interactive prompt subsystem that runs standalone on a bare `$HOME/.bashrc` or integrates as a single-directory drop-in bundle under `bashrc.d` (`custom.d/prompt/prompt_kit/`).
+Decoupled modular GNU Bash `5.2+` interactive prompt subsystem that runs standalone on a bare `$HOME/.bashrc` or integrates as a single-directory drop-in bundle under `bashrc.d` (`custom.d/prompt/prompt-kit/`).
 
 - **Lifecycle status:** `active` (revision `1.0.0`).
 - **Intended readers:** Single-user Linux operators and software engineers running interactive GNU Bash `5.2+`.
@@ -30,23 +30,23 @@ Decoupled modular GNU Bash `5.2+` interactive prompt subsystem that runs standal
 
 ## Capabilities and design highlights
 
-- **Standalone and drop-in parity:** Runs independently from bare `$HOME/.bashrc` via `init.sh` with zero `bashrc.d` files present, or drops 1:1 into `custom.d/prompt/prompt_kit/` with single-directory clean removal.
+- **Standalone and drop-in parity:** Runs independently from bare `$HOME/.bashrc` via `init.sh` with zero `bashrc.d` files present, or drops 1:1 into `custom.d/prompt/prompt-kit/` with single-directory clean removal.
 - **Strict printable ASCII presentation:** Ships five built-in presets (`default`, `minimal`, `twoline`, `ops`, `compact`) and three layout shapes (`singleline`, `twoline`, `boxed`) with zero emojis and Readline-safe `\[...\]` SGR wrapping.
 - **Global and per-feature toggles:** Master `ENABLED` switch detaches `_prompt_kit_precmd` and restores the pre-activation `PS1`; disabling any of the `15` `FEAT_*` toggles short-circuits both sensor execution and segment rendering.
 - **Hardened parsing and prompt sanitization:** Parses `prompt.conf` strictly as non-executing `UTF-8`/`LF` `KEY=value` data against a `25`-key allowlist, verifies non-symlink/owner/`mode & 022 == 0` trust on every loaded script and config file, and strips control/C1 escapes with two-pass `promptvars` escaping on all untrusted strings.
 - **Hook coexistence and accessibility:** Appends `_prompt_kit_precmd` idempotently while preserving scalar or indexed-array `PROMPT_COMMAND` type (compatible with `direnv` and `zoxide`), preserves foreground `$?`, honors `NO_COLOR` and `TERM=dumb`, and sheds Tier-3 segments on narrow terminals.
-- **In-memory session control:** Exposes the `prompt_kit` shell function with `12` subcommands operating strictly in session memory with zero config-file writes and zero `exit` calls.
+- **In-memory session control:** Exposes the `prompt-kit` shell function with `12` subcommands operating strictly in session memory with zero config-file writes and zero `exit` calls.
 
 ## Architecture
 
-`prompt_kit` uses a three-tier acyclic module graph separating passive leaf libraries (`lib/bash/pk_*.sh`), the pipeline binder (`lib/bash/pk_composed.sh`), the passive plugin entrypoint (`prompt_kit.sh`), the session CLI (`lib/bash/prompt_kit.sh`), and the standalone opt-in bootstrapper (`init.sh`).
+`prompt-kit` uses a three-tier acyclic module graph separating passive leaf libraries (`lib/bash/pk_*.sh`), the pipeline binder (`lib/bash/pk_composed.sh`), the passive plugin entrypoint (`prompt-kit.sh`), the session CLI (`lib/bash/prompt-kit.sh`), and the standalone opt-in bootstrapper (`init.sh`).
 
 ```mermaid
 flowchart LR
     Standalone["Bare ~/.bashrc Opt-In"] --> Init["init.sh (Standalone Bootstrap)"]
-    Managed["bashrc.d modules/prompt.sh"] --> Entry["prompt_kit.sh (Passive Entry)"]
+    Managed["bashrc.d modules/prompt.sh"] --> Entry["prompt-kit.sh (Passive Entry)"]
     Init --> Entry
-    Entry --> Cli["lib/bash/prompt_kit.sh (Session CLI)"]
+    Entry --> Cli["lib/bash/prompt-kit.sh (Session CLI)"]
     Entry --> Composed["lib/bash/pk_composed.sh (Presets and Binder)"]
     Composed --> Context["lib/bash/pk_context.sh (Sensors)"]
     Composed --> Segments["lib/bash/pk_segments.sh (Sanitizer and Segments)"]
@@ -65,14 +65,14 @@ Live `prompt.conf` is ignored in version control so user tunings never pollute u
 | Path | Role | Mode |
 | --- | --- | --- |
 | `init.sh` | Standalone `$HOME/.bashrc` opt-in bootstrapper; silent in non-interactive shells and clears scratch variables | `0600` |
-| `prompt_kit.sh` | Passive plugin entrypoint (`prompt_style_render`, `prompt_style_teardown`), `25`-key config parser, trust verifier, and `PROMPT_COMMAND` hook adapter | `0600` |
+| `prompt-kit.sh` | Passive plugin entrypoint (`prompt_style_render`, `prompt_style_teardown`), `25`-key config parser, trust verifier, and `PROMPT_COMMAND` hook adapter | `0600` |
 | `prompt.conf.example` | Neutral `25`-key declarative configuration template | `0600` |
 | `lib/bash/pk_context.sh` | Demand-driven pure-Bash and bounded Git context sensors | `0600` |
 | `lib/bash/pk_segments.sh` | Two-pass `promptvars`/C1 sanitizer and `12` printable ASCII segment formatters | `0600` |
 | `lib/bash/pk_layout.sh` | Flat layout plan and deduplicated active sensor compiler with narrow-width shedding | `0600` |
 | `lib/bash/pk_render.sh` | Runtime host-theme adapter, built-in palettes, `NO_COLOR`/`dumb` kill-switches, and `PS1`/ANSI encoder | `0600` |
 | `lib/bash/pk_composed.sh` | Five named presets (`default`, `minimal`, `twoline`, `ops`, `compact`) and compiled render pipeline | `0600` |
-| `lib/bash/prompt_kit.sh` | Passive session-scoped `prompt_kit` CLI (`12` subcommands, zero disk writes) | `0600` |
+| `lib/bash/prompt-kit.sh` | Passive session-scoped `prompt-kit` CLI (`12` subcommands, zero disk writes) | `0600` |
 | `LICENSE` | MIT License notice | `0600` |
 
 ## Installation
@@ -87,48 +87,51 @@ Live `prompt.conf` is ignored in version control so user tunings never pollute u
 
 ### Standalone installation
 
-`prompt_kit` is a sourced interactive Bash subsystem rather than a standalone executable on `$PATH`, so it installs strictly for the invoking user under `$HOME/.local/share/prompt_kit/` (zero `$HOME/.local/bin` entry and zero `sudo` required). Copying files decouples the active shell runtime from workspace edits and satisfies the non-symlink trust verifier; symlinks are rejected fail-closed.
+`prompt-kit` is a sourced interactive Bash subsystem rather than a standalone executable on `$PATH`, so it installs strictly for the invoking user under `$HOME/.local/share/prompt-kit/` (zero `$HOME/.local/bin` entry and zero `sudo` required). Copying files decouples the active shell runtime from workspace edits and satisfies the non-symlink trust verifier; symlinks are rejected fail-closed.
 
-1. From the `prompt_kit` repository root, copy the runtime files with owner-only permissions:
+1. From the `prompt-kit` repository root, copy the runtime files with owner-only permissions:
 
 ```bash
-install -d -m 0700 -- "${HOME}/.local/share/prompt_kit" &&
+install -d -m 0700 -- "${HOME}/.local/share/prompt-kit" &&
   rsync -rp --chmod=D0700,F0600 --exclude='.git' --exclude='.gitignore' -- \
-    LICENSE README.md prompt.conf.example init.sh prompt_kit.sh lib \
-    "${HOME}/.local/share/prompt_kit/"
+    LICENSE README.md prompt.conf.example init.sh prompt-kit.sh lib \
+    "${HOME}/.local/share/prompt-kit/"
 ```
 
-1. Optional: create a personal configuration file from the neutral template under `${XDG_CONFIG_HOME:-${HOME}/.config}/prompt_kit/prompt.conf` (or inside `${HOME}/.local/share/prompt_kit/prompt.conf`):
+1. Optional: create a personal configuration file from the neutral template under `${XDG_CONFIG_HOME:-${HOME}/.config}/prompt-kit/prompt.conf` (or inside `${HOME}/.local/share/prompt-kit/prompt.conf`):
 
 ```bash
-install -d -m 0700 -- "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt_kit" &&
+install -d -m 0700 -- "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt-kit" &&
   install -m 0600 -- prompt.conf.example \
-    "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt_kit/prompt.conf"
+    "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt-kit/prompt.conf"
 ```
 
 1. Manually add the opt-in hook to `$HOME/.bashrc` (after `direnv` and `zoxide` hooks if present, or at any point since `_prompt_kit_precmd` appends idempotently):
 
 ```bash
-if [[ -r "${HOME}/.local/share/prompt_kit/init.sh" ]]; then
-  . "${HOME}/.local/share/prompt_kit/init.sh"
+if [[ -r "${HOME}/.local/share/prompt-kit/init.sh" ]]; then
+  . "${HOME}/.local/share/prompt-kit/init.sh"
 fi
 ```
 
 ### Drop-in integration with bashrc.d
 
-For hosts managed by `bashrc.d` (supporting bundled `custom.d/prompt/<name>/<name>.sh`), drop `prompt_kit` directly into a single directory with zero edits to `bashrc.d` core files and zero `sudo`:
+> [!NOTE]
+> Loading `prompt-kit` as a `bashrc.d` drop-in requires a `bashrc.d` host whose `PROMPT_STYLE` allowlist accepts hyphens (`-`) in `lib/config.sh` and `modules/prompt.sh`. Hosts restricted to `^[a-z0-9][a-z0-9_]*$` reject hyphenated style names and fall back to `default` until updated separately.
 
-1. From the `prompt_kit` repository root, copy the bundle with owner-only permissions (excluding `.git` and `.gitignore`):
+For hosts managed by `bashrc.d` (supporting bundled `custom.d/prompt/<name>/<name>.sh`), drop `prompt-kit` directly into a single directory with zero edits to `bashrc.d` core files and zero `sudo`:
+
+1. From the `prompt-kit` repository root, copy the bundle with owner-only permissions (excluding `.git` and `.gitignore`):
 
 ```bash
-install -d -m 0700 -- "${HOME}/.bashrc.d/custom.d/prompt/prompt_kit" &&
+install -d -m 0700 -- "${HOME}/.bashrc.d/custom.d/prompt/prompt-kit" &&
   rsync -rp --chmod=D0700,F0600 --exclude='.git' --exclude='.gitignore' -- \
-    LICENSE README.md prompt.conf.example init.sh prompt_kit.sh lib \
-    "${HOME}/.bashrc.d/custom.d/prompt/prompt_kit/"
+    LICENSE README.md prompt.conf.example init.sh prompt-kit.sh lib \
+    "${HOME}/.bashrc.d/custom.d/prompt/prompt-kit/"
 ```
 
-1. Optional: copy `prompt.conf.example` to `${HOME}/.bashrc.d/custom.d/prompt/prompt_kit/prompt.conf` (`0600`) and edit desired keys.
-1. Set `PROMPT_STYLE=prompt_kit` in `${HOME}/.bashrc.d/config.conf` (or test live in an existing session with `prompt_apply prompt_kit`).
+1. Optional: copy `prompt.conf.example` to `${HOME}/.bashrc.d/custom.d/prompt/prompt-kit/prompt.conf` (`0600`) and edit desired keys.
+1. Set `PROMPT_STYLE=prompt-kit` in `${HOME}/.bashrc.d/config.conf` (or test live in an existing session with `prompt_apply prompt-kit`).
 
 ### Verification
 
@@ -137,52 +140,52 @@ Open a new interactive shell from a neutral working directory (such as `/tmp`) a
 ```bash
 cd /tmp &&
   bash --noprofile --norc -c 'printf ok' &&
-  stat -c '%a %u:%g %n' -- "${HOME}/.local/share/prompt_kit" "${HOME}/.local/share/prompt_kit/prompt_kit.sh"
+  stat -c '%a %u:%g %n' -- "${HOME}/.local/share/prompt-kit" "${HOME}/.local/share/prompt-kit/prompt-kit.sh"
 ```
 
 Inside the new interactive Bash session, run:
 
 ```bash
-prompt_kit doctor
-prompt_kit status
-prompt_kit preview minimal
+prompt-kit doctor
+prompt-kit status
+prompt-kit preview minimal
 ```
 
-Expected results: non-interactive execution prints strictly `ok` with zero stderr; `stat` reports modes `700` and `600` owned by the invoking user; `prompt_kit doctor` exits `0` with all trust checks `ok`; `prompt_kit status` displays active settings and all `15` `FEAT_*` toggles; and `prompt_kit preview minimal` prints a clean preview without modifying `PS1`. For `bashrc.d` drop-in installs, substitute `${HOME}/.bashrc.d/custom.d/prompt/prompt_kit` in the `stat` command.
+Expected results: non-interactive execution prints strictly `ok` with zero stderr; `stat` reports modes `700` and `600` owned by the invoking user; `prompt-kit doctor` exits `0` with all trust checks `ok`; `prompt-kit status` displays active settings and all `15` `FEAT_*` toggles; and `prompt-kit preview minimal` prints a clean preview without modifying `PS1`. For `bashrc.d` drop-in installs, substitute `${HOME}/.bashrc.d/custom.d/prompt/prompt-kit` in the `stat` command.
 
 ### Clean removal
 
 - **Standalone uninstall:** Remove the opt-in `init.sh` block from `$HOME/.bashrc`, open a new terminal, and delete the installed runtime (plus optional XDG config directory):
 
 ```bash
-rm -rf -- "${HOME}/.local/share/prompt_kit" \
-  "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt_kit"
+rm -rf -- "${HOME}/.local/share/prompt-kit" \
+  "${XDG_CONFIG_HOME:-${HOME}/.config}/prompt-kit"
 ```
 
-- **Managed `bashrc.d` single-directory removal:** Set `PROMPT_STYLE` in `${HOME}/.bashrc.d/config.conf` back to `default`, `distro`, or another installed style, delete strictly the `prompt_kit` bundle directory, and open a new terminal:
+- **Managed `bashrc.d` single-directory removal:** Set `PROMPT_STYLE` in `${HOME}/.bashrc.d/config.conf` back to `default`, `distro`, or another installed style, delete strictly the `prompt-kit` bundle directory, and open a new terminal:
 
 ```bash
-rm -rf -- "${HOME}/.bashrc.d/custom.d/prompt/prompt_kit"
+rm -rf -- "${HOME}/.bashrc.d/custom.d/prompt/prompt-kit"
 ```
 
 Native `bashrc.d` styles (`default`, `distro`, and any flat styles under `custom.d/prompt/`) remain operational with zero broken references.
 
 ## Interactive session control
 
-Once active, the `prompt_kit` shell function controls prompt behavior strictly in session memory. It never modifies files on disk, never calls `exit`, and returns deterministic statuses: `0` (success), `1` (operational or diagnostic failure), and `2` (usage or input validation error).
+Once active, the `prompt-kit` shell function controls prompt behavior strictly in session memory. It never modifies files on disk, never calls `exit`, and returns deterministic statuses: `0` (success), `1` (operational or diagnostic failure), and `2` (usage or input validation error).
 
 | Subcommand | Class | Behavior |
 | --- | --- | --- |
-| `prompt_kit status` | Query | Prints `ENABLED`, `ACTIVE`, runtime mode, hook status, preset, shape, symbols, theme, color depth, `NO_COLOR`/`TERM`, and all `15` `FEAT_*` states |
-| `prompt_kit on` / `off` | Command | Enables or disables `prompt_kit` in session, attaching or detaching `_prompt_kit_precmd` and restoring pre-activation `PS1` on `off` |
-| `prompt_kit enable` / `disable <toggle>` | Command | Toggles one of `userhost`, `userhost_ssh_only`, `cwd`, `readonly`, `git`, `git_dirty`, `git_ahead_behind`, `exit_status`, `jobs`, `venv`, `ssh`, `chroot`, `container`, `time`, `root_mark`, `color`, `adaptive_width`, recompiles the layout plan, and re-renders `PS1` |
-| `prompt_kit preset <name>` | Command | Applies `default`, `minimal`, `twoline`, `ops`, or `compact`, recompiles the plan, and re-renders `PS1` |
-| `prompt_kit shape <name>` | Command | Applies `singleline`, `twoline`, or `boxed`, recompiles the plan, and re-renders `PS1` |
-| `prompt_kit theme <name>` | Command | Applies `auto`, `none`, `0`, `mono`, `green`, `ocean`, `cyberpunk`, or a readable host palette in integrated mode, and re-renders `PS1` |
-| `prompt_kit reload` | Command | Clears session overrides, re-verifies trust, and atomically reloads `prompt.conf` from disk (preserving active state on error) |
-| `prompt_kit preview [preset]` | Query | Renders the current configuration or named preset to stdout using unwrapped ANSI (or plain ASCII under `NO_COLOR`/`dumb`) without mutating `PS1` |
-| `prompt_kit doctor` | Query | Reports Bash version, runtime mode, resolved root, file trust modes, `PROMPT_COMMAND` type and detected hooks (`direnv`/`zoxide`), `promptvars`, `NO_COLOR`/`TERM`/color depth, optional binaries (`git`, `tput`), and single-render elapsed time |
-| `prompt_kit help` / `--help` / `-h` | Query | Prints usage synopsis, subcommands, allowed enums, return statuses, and examples (zero arguments prints the compact technical screen) |
+| `prompt-kit status` | Query | Prints `ENABLED`, `ACTIVE`, runtime mode, hook status, preset, shape, symbols, theme, color depth, `NO_COLOR`/`TERM`, and all `15` `FEAT_*` states |
+| `prompt-kit on` / `off` | Command | Enables or disables `prompt-kit` in session, attaching or detaching `_prompt_kit_precmd` and restoring pre-activation `PS1` on `off` |
+| `prompt-kit enable` / `disable <toggle>` | Command | Toggles one of `userhost`, `userhost_ssh_only`, `cwd`, `readonly`, `git`, `git_dirty`, `git_ahead_behind`, `exit_status`, `jobs`, `venv`, `ssh`, `chroot`, `container`, `time`, `root_mark`, `color`, `adaptive_width`, recompiles the layout plan, and re-renders `PS1` |
+| `prompt-kit preset <name>` | Command | Applies `default`, `minimal`, `twoline`, `ops`, or `compact`, recompiles the plan, and re-renders `PS1` |
+| `prompt-kit shape <name>` | Command | Applies `singleline`, `twoline`, or `boxed`, recompiles the plan, and re-renders `PS1` |
+| `prompt-kit theme <name>` | Command | Applies `auto`, `none`, `0`, `mono`, `green`, `ocean`, `cyberpunk`, or a readable host palette in integrated mode, and re-renders `PS1` |
+| `prompt-kit reload` | Command | Clears session overrides, re-verifies trust, and atomically reloads `prompt.conf` from disk (preserving active state on error) |
+| `prompt-kit preview [preset]` | Query | Renders the current configuration or named preset to stdout using unwrapped ANSI (or plain ASCII under `NO_COLOR`/`dumb`) without mutating `PS1` |
+| `prompt-kit doctor` | Query | Reports Bash version, runtime mode, resolved root, file trust modes, `PROMPT_COMMAND` type and detected hooks (`direnv`/`zoxide`), `promptvars`, `NO_COLOR`/`TERM`/color depth, optional binaries (`git`, `tput`), and single-render elapsed time |
+| `prompt-kit help` / `--help` / `-h` | Query | Prints usage synopsis, subcommands, allowed enums, return statuses, and examples (zero arguments prints the compact technical screen) |
 
 ### Built-in ASCII presets
 
@@ -207,8 +210,8 @@ Configuration layers apply in strict ascending order (working-directory `./promp
 1. Built-in defaults
 1. Active `PRESET` profile
 1. Optional bundle `${root}/prompt.conf` (`0600`)
-1. Optional standalone `${XDG_CONFIG_HOME:-${HOME}/.config}/prompt_kit/prompt.conf` (`0600`, when distinct and trusted)
-1. Session-scoped `prompt_kit` overrides (in-memory only)
+1. Optional standalone `${XDG_CONFIG_HOME:-${HOME}/.config}/prompt-kit/prompt.conf` (`0600`, when distinct and trusted)
+1. Session-scoped `prompt-kit` overrides (in-memory only)
 
 ### Canonical 25-key schema
 
@@ -246,7 +249,7 @@ Reference template: [prompt.conf.example](prompt.conf.example).
 
 | Variable | Consumer | Purpose |
 | --- | --- | --- |
-| `XDG_CONFIG_HOME` | `prompt_kit.sh` | Standalone config base directory (must be absolute; defaults to `$HOME/.config`) |
+| `XDG_CONFIG_HOME` | `prompt-kit.sh` | Standalone config base directory (must be absolute; defaults to `$HOME/.config`) |
 | `NO_COLOR` | `lib/bash/pk_render.sh` | Nonempty value unconditionally disables ANSI escapes |
 | `TERM` / `COLORTERM` | `lib/bash/pk_render.sh` | Color capability and depth detection (`dumb` or empty forces colorless output) |
 | `COLUMNS` | `lib/bash/pk_composed.sh` | Terminal width input for `ADAPTIVE_WIDTH` narrow-mode shedding |

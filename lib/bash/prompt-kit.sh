@@ -1,13 +1,13 @@
 #!/bin/bash
-# prompt_kit.sh - Version 1.0.0
+# prompt-kit.sh - Version 1.0.0
 # Created: 2026-12-28
-# Passive session-scoped interactive control plane for prompt_kit providing
+# Passive session-scoped interactive control plane for prompt-kit providing
 # twelve in-memory subcommands with strict argument validation and zero disk writes.
 #
 # Usage:
-#   # Loaded exclusively by prompt_kit/prompt_kit.sh after trust verification:
-#   prompt_kit <subcommand> [arg]
-#   prompt_kit --help
+#   # Loaded exclusively by prompt-kit/prompt-kit.sh after trust verification:
+#   prompt-kit <subcommand> [arg]
+#   prompt-kit --help
 #
 # Features:
 #   - Implements status, on, off, enable, disable, preset, shape, theme, reload, preview, doctor, and help
@@ -59,29 +59,29 @@ declare -g -a _PROMPT_KIT_CLI_FEAT_ORDER=(
 )
 declare -g -a _PROMPT_KIT_CLI_TRUST_FILES=(
   'init.sh'
-  'prompt_kit.sh'
+  'prompt-kit.sh'
   'lib/bash/pk_context.sh'
   'lib/bash/pk_segments.sh'
   'lib/bash/pk_layout.sh'
   'lib/bash/pk_render.sh'
   'lib/bash/pk_composed.sh'
-  'lib/bash/prompt_kit.sh'
+  'lib/bash/prompt-kit.sh'
 )
 
 # Purpose: Emit the single shared usage synopsis line for help, empty invocation, and errors.
 # In: none; Out: stdout; Status: 0.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_cli_synopsis() {
-  printf '%s\n' 'Usage: prompt_kit [--] <subcommand> [arg]'
+  printf '%s\n' 'Usage: prompt-kit [--] <subcommand> [arg]'
 }
 
 # Purpose: Print usage or validation diagnostic with shared synopsis to stderr and return 2.
 # In: error message; Out: stderr; Status: 2.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_cli_usage_err() {
-  printf 'prompt_kit: %s\n' "$1" >&2
+  printf 'prompt-kit: %s\n' "$1" >&2
   _prompt_kit_cli_synopsis >&2
-  printf '%s\n' "Run 'prompt_kit --help' for available subcommands and values." >&2
+  printf '%s\n' "Run 'prompt-kit --help' for available subcommands and values." >&2
   return 2
 }
 
@@ -89,7 +89,7 @@ _prompt_kit_cli_usage_err() {
 # In: error message; Out: stderr; Status: 1.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_cli_op_err() {
-  printf 'prompt_kit: %s\n' "$1" >&2
+  printf 'prompt-kit: %s\n' "$1" >&2
   return 1
 }
 
@@ -97,21 +97,21 @@ _prompt_kit_cli_op_err() {
 # In: none; Out: stdout; Status: 0.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_cli_empty_screen() {
-  printf '%s\n' 'prompt_kit - session-scoped interactive Bash prompt control'
+  printf '%s\n' 'prompt-kit - session-scoped interactive Bash prompt control'
   _prompt_kit_cli_synopsis
-  printf '%s\n' "Run 'prompt_kit --help' for subcommands, presets, shapes, and toggles."
+  printf '%s\n' "Run 'prompt-kit --help' for subcommands, presets, shapes, and toggles."
 }
 
 # Purpose: Print complete English CLI help synopsis, allowed enums, statuses, and examples.
 # In: none; Out: stdout; Status: 0.
 # Globals: none; Prereqs: none; Effects: none.
 _prompt_kit_cli_help() {
-  printf '%s\n' 'prompt_kit - session-scoped interactive Bash prompt control (in-memory only)'
+  printf '%s\n' 'prompt-kit - session-scoped interactive Bash prompt control (in-memory only)'
   _prompt_kit_cli_synopsis
   printf '\n%s\n' 'Subcommands:'
   printf '  %s\n' 'status                  Show active state, theme, color depth, hook, and FEAT_* toggles'
-  printf '  %s\n' 'on                      Enable prompt_kit, attach hook, and render PS1'
-  printf '  %s\n' 'off                     Disable prompt_kit, detach hook, and restore prior PS1'
+  printf '  %s\n' 'on                      Enable prompt-kit, attach hook, and render PS1'
+  printf '  %s\n' 'off                     Disable prompt-kit, detach hook, and restore prior PS1'
   printf '  %s\n' 'enable <toggle>         Enable one feature or option toggle in session memory'
   printf '  %s\n' 'disable <toggle>        Disable one feature or option toggle in session memory'
   printf '  %s\n' 'preset <name>           Apply a built-in preset and re-render PS1'
@@ -135,13 +135,13 @@ _prompt_kit_cli_help() {
   printf '  %s\n' '1  Operational or diagnostic failure'
   printf '  %s\n' '2  Usage or input validation error'
   printf '\n%s\n' 'Examples:'
-  printf '  %s\n' 'prompt_kit status'
-  printf '  %s\n' 'prompt_kit disable git_dirty'
-  printf '  %s\n' 'prompt_kit preset ops'
-  printf '  %s\n' 'prompt_kit preview minimal'
+  printf '  %s\n' 'prompt-kit status'
+  printf '  %s\n' 'prompt-kit disable git_dirty'
+  printf '  %s\n' 'prompt-kit preset ops'
+  printf '  %s\n' 'prompt-kit preview minimal'
 }
 
-# Purpose: Re-render live PS1 when prompt_kit is active and enabled in an interactive shell.
+# Purpose: Re-render live PS1 when prompt-kit is active and enabled in an interactive shell.
 # In: none; Out: stderr on error; Status: 0 ok, 1 render error.
 # Globals: writes PS1 when active; Prereqs: prompt_kit_*, pk_composed_build_prompt; Effects: updates PS1.
 _prompt_kit_cli_render_live() {
@@ -204,7 +204,7 @@ _prompt_kit_cli_mode_ok() {
   (( (perm_g & 2) == 0 && (perm_o & 2) == 0 ))
 }
 
-# Purpose: Print full session status for prompt_kit without mutating runtime state.
+# Purpose: Print full session status for prompt-kit without mutating runtime state.
 # In: none; Out: stdout; Status: 0 ok, 1 missing runtime API.
 # Globals: reads NO_COLOR, TERM via environment and getter APIs; Prereqs: prompt_kit_*, pk_*; Effects: none.
 _prompt_kit_cli_cmd_status() {
@@ -215,7 +215,7 @@ _prompt_kit_cli_cmd_status() {
   local adaptive='' threshold='' path_style='' path_max_len=''
   local no_color_state='unset' term_val='unset' feat_key='' feat_val=''
   declare -F 'prompt_kit_config_get' >/dev/null 2>&1 \
-    || _prompt_kit_cli_op_err 'prompt_kit core API unavailable' \
+    || _prompt_kit_cli_op_err 'prompt-kit core API unavailable' \
     || return 1
   prompt_kit_config_get 'ENABLED' 'enabled' || return 1
   prompt_kit_state_get 'active' 'active' || active='false'
@@ -481,10 +481,10 @@ _prompt_kit_cli_parse_one_arg() {
   printf -v "${_pkp_out}" '%s' "$1"
 }
 
-# Purpose: Session-scoped interactive CLI controlling prompt_kit state strictly in memory.
+# Purpose: Session-scoped interactive CLI controlling prompt-kit state strictly in memory.
 # In: [subcommand] [arg]; Out: stdout/stderr; Status: 0 success, 1 operational/diagnostic failure, 2 usage/validation error.
-# Globals: mutates session PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND via prompt_kit_* and pk_* APIs; Prereqs: loaded prompt_kit modules; Effects: in-memory prompt updates only (zero disk writes).
-prompt_kit() {
+# Globals: mutates session PROMPT_KIT_CONFIG, PS1, PROMPT_COMMAND via prompt_kit_* and pk_* APIs; Prereqs: loaded prompt-kit modules; Effects: in-memory prompt updates only (zero disk writes).
+prompt-kit() {
   local sub='' arg='' cfg_key='' val='' preview_out='' parse_rc=0
   local theme_re='^[a-z0-9][a-z0-9_]*$'
   if (( $# == 0 )); then
