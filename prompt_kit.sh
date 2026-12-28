@@ -54,6 +54,7 @@ declare -g -a _PROMPT_KIT_MODULES=(
   'lib/bash/pk_layout.sh'
   'lib/bash/pk_render.sh'
   'lib/bash/pk_composed.sh'
+  'lib/bash/prompt_kit.sh'
 )
 declare -g -a _PROMPT_KIT_FEAT_KEYS=(
   'FEAT_USERHOST'
@@ -332,7 +333,7 @@ _prompt_kit_parse_conf() {
 _prompt_kit_load_modules() {
   local rel='' full=''
   local -a paths=()
-  if [[ "${_PROMPT_KIT_LOADED}" == 'true' ]]; then
+  if [[ "${_PROMPT_KIT_LOADED}" == 'true' ]] && declare -F 'prompt_kit' >/dev/null 2>&1; then
     return 0
   fi
   paths=("${_PROMPT_KIT_ROOT}" "${_PROMPT_KIT_ROOT}/lib" "${_PROMPT_KIT_ROOT}/lib/bash" "${_PROMPT_KIT_ROOT}/prompt.conf")
@@ -698,6 +699,7 @@ prompt_kit_teardown() {
     PS1="${_PROMPT_KIT_PREV_PS1}"
   fi
   _PROMPT_KIT_ACTIVE='false'
+  _PROMPT_KIT_LOADED='false'
   _PROMPT_KIT_PREV_PS1_SET='false'
   _PROMPT_KIT_CONFIG_INITIALIZED='false'
   unset -f prompt_kit 2>/dev/null || true
