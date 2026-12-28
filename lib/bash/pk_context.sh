@@ -63,6 +63,8 @@ declare -g -A _PK_CONTEXT_VALID_SENSORS=(
   ['root_mark']=1
 )
 declare -g -A PK_CONTEXT_DATA=()
+_PK_CONTEXT_MOUNT_PWD=''
+_PK_CONTEXT_MOUNT_ROOT=''
 
 # Purpose: Compute full, short, basename, and configured display working-directory paths.
 # In: path_style, path_max_len; Out: none; Status: 0.
@@ -107,20 +109,111 @@ _pk_context_collect_cwd() {
   esac
 }
 
-# Purpose: Check whether PWD or any ancestor directory contains a .git entry using pure Bash.
+# Purpose: Resolve the longest GIT_CEILING_DIRECTORIES ancestor strictly above start_dir.
+# In: start_dir, out_var; Out: none; Status: 0.
+# Globals: reads optional GIT_CEILING_DIRECTORIES; Prereqs: none; Effects: sets out_var.
+_pk_context_ceiling_root() {
+  local _pkcr_start="$1" _pkcr_out="$2"
+  local _pkcr_env='GIT_CEILING_DIRECTORIES' _pkcr_raw='' _pkcr_entry='' _pkcr_best=''
+  local -a _pkcr_parts=()
+  _pkcr_raw="${!_pkcr_env:-}"
+  if [[ -n "${_pkcr_raw}" ]]; then
+    IFS=':' read -r -a _pkcr_parts <<<"${_pkcr_raw}"
+    for _pkcr_entry in "${_pkcr_parts[@]}"; do
+      [[ -n "${_pkcr_entry}" && "${_pkcr_entry}" == /* ]] || continue
+      _pkcr_entry="${_pkcr_entry%/}"
+      [[ -z "${_pkcr_entry}" ]] && _pkcr_entry='/'
+      if [[ "${_pkcr_entry}" == '/' ]]; then
+        if [[ "${_pkcr_start}" != '/' && -z "${_pkcr_best}" ]]; then
+          _pkcr_best='/'
+        fi
+      elif [[ "${_pkcr_start}" == "${_pkcr_entry}/"* ]]; then
+        if (( ${#_pkcr_entry} > ${#_pkcr_best} )); then
+          _pkcr_best="${_pkcr_entry}"
+        fi
+      fi
+    done
+  fi
+  printf -v "${_pkcr_out}" '%s' "${_pkcr_best}"
+}
+
+# Purpose: Resolve the longest Linux mountpoint prefix containing start_dir without external forks.
+# In: start_dir, out_var; Out: none; Status: 0.
+# Globals: reads/writes _PK_CONTEXT_MOUNT_PWD, _PK_CONTEXT_MOUNT_ROOT; Prereqs: optional /proc/self/mountinfo; Effects: caches mount root for start_dir.
+_pk_context_mount_root() {
+  local _pkmr_start="$1" _pkmr_out="$2"
+  local _pkmr_best='/' _pkmr_line='' _pkmr_rest='' _pkmr_mp=''
+  local _pkmr_bs=$'\\' _pkmr_tab=$'\t'
+  local -a _pkmr_lines=()
+  if [[ "${_PK_CONTEXT_MOUNT_PWD}" == "${_pkmr_start}" && -n "${_PK_CONTEXT_MOUNT_ROOT}" ]]; then
+    printf -v "${_pkmr_out}" '%s' "${_PK_CONTEXT_MOUNT_ROOT}"
+    return 0
+  fi
+  if [[ -r '/proc/self/mountinfo' ]]; then
+    mapfile -t _pkmr_lines <'/proc/self/mountinfo'
+    for _pkmr_line in "${_pkmr_lines[@]}"; do
+      _pkmr_rest="${_pkmr_line#* * * * }"
+      _pkmr_mp="${_pkmr_rest%% *}"
+      [[ -n "${_pkmr_mp}" && "${_pkmr_mp}" == /* ]] || continue
+      if [[ "${_pkmr_mp}" == *"${_pkmr_bs}"* ]]; then
+        _pkmr_mp="${_pkmr_mp//\\040/ }"
+        _pkmr_mp="${_pkmr_mp//\\011/${_pkmr_tab}}"
+        _pkmr_mp="${_pkmr_mp//\\134/${_pkmr_bs}}"
+      fi
+      _pkmr_mp="${_pkmr_mp%/}"
+      [[ -z "${_pkmr_mp}" ]] && _pkmr_mp='/'
+      if [[ "${_pkmr_mp}" == '/' || "${_pkmr_start}" == "${_pkmr_mp}" || "${_pkmr_start}" == "${_pkmr_mp}/"* ]]; then
+        if (( ${#_pkmr_mp} > ${#_pkmr_best} )); then
+          _pkmr_best="${_pkmr_mp}"
+        fi
+      fi
+    done
+  fi
+  _PK_CONTEXT_MOUNT_PWD="${_pkmr_start}"
+  _PK_CONTEXT_MOUNT_ROOT="${_pkmr_best}"
+  printf -v "${_pkmr_out}" '%s' "${_pkmr_best}"
+}
+
+# Purpose: Check whether PWD or a same-filesystem ancestor below any ceiling contains .git using pure Bash.
 # In: none; Out: none; Status: 0 inside repo, 1 outside repo.
-# Globals: reads PWD; Prereqs: none; Effects: none.
+# Globals: reads PWD, optional GIT_DIR, GIT_CEILING_DIRECTORIES, GIT_DISCOVERY_ACROSS_FILESYSTEM; Prereqs: none; Effects: may cache mount root for PWD.
 _pk_context_find_git_dir() {
-  local dir="${PWD:-}"
-  [[ -n "${dir}" && "${dir}" == /* ]] || return 1
+  local start_dir="${PWD:-}" dir='' found='' ceiling='' mount_root='/'
+  local git_dir_env='GIT_DIR' across_env='GIT_DISCOVERY_ACROSS_FILESYSTEM' across=''
+  if [[ -n "${!git_dir_env:-}" ]]; then
+    return 0
+  fi
+  [[ -n "${start_dir}" && "${start_dir}" == /* ]] || return 1
+  if [[ "${start_dir}" != '/' ]]; then
+    start_dir="${start_dir%/}"
+    [[ -z "${start_dir}" ]] && start_dir='/'
+  fi
+  _pk_context_ceiling_root "${start_dir}" 'ceiling'
+  dir="${start_dir}"
   while [[ -n "${dir}" ]]; do
-    if [[ -e "${dir}/.git" ]]; then
-      return 0
+    if [[ -n "${ceiling}" && "${dir}" == "${ceiling}" ]]; then
+      return 1
+    fi
+    if [[ -e "${dir%/}/.git" ]]; then
+      found="${dir}"
+      break
     fi
     [[ "${dir}" == '/' ]] && break
     dir="${dir%/*}"
     [[ -z "${dir}" ]] && dir='/'
   done
+  [[ -n "${found}" ]] || return 1
+  if [[ "${found}" == "${start_dir}" ]]; then
+    return 0
+  fi
+  across="${!across_env:-}"
+  case "${across,,}" in
+    1 | 'true' | 'yes' | 'on') return 0 ;;
+  esac
+  _pk_context_mount_root "${start_dir}" 'mount_root'
+  if [[ "${mount_root}" == '/' || "${found}" == "${mount_root}" || "${found}" == "${mount_root}/"* ]]; then
+    return 0
+  fi
   return 1
 }
 
