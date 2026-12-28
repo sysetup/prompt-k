@@ -1,0 +1,11 @@
+# Local user prompt configuration
+prompt.conf
+
+# Ephemeral test and agent scratch storage
+.agent-tmp/
+
+# Editor and OS artifacts
+*.swp
+*.swo
+*~
+.DS_Store

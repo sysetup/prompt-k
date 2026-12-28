@@ -1,0 +1,83 @@
+# prompt_kit declarative configuration template.
+# Copy to prompt.conf (bundle root or $XDG_CONFIG_HOME/prompt_kit/) with mode 0600.
+# Grammar: UTF-8/LF KEY=value, blank lines, and whole-line # comments only.
+# Values after the first '=' are literal (do not quote or add inline comments).
+
+# Activation and presentation
+
+# Master switch (true | false)
+ENABLED=true
+
+# Base preset profile (default | minimal | twoline | ops | compact)
+PRESET=default
+
+# Layout geometry (inherit | singleline | twoline | boxed)
+SHAPE=inherit
+
+# Printable ASCII symbol profile (inherit | ascii | brackets | plain)
+SYMBOLS=inherit
+
+# Semantic palette (auto | none | 0 | ^[a-z0-9][a-z0-9_]*$ up to 64 chars)
+THEME=auto
+
+# ANSI color output toggle; overridden by NO_COLOR or dumb TERM (true | false)
+COLOR=true
+
+# Narrow-terminal Tier-3 segment shedding (true | false)
+ADAPTIVE_WIDTH=true
+
+# Column threshold triggering narrow layout mode (integer 40..200)
+NARROW_THRESHOLD=60
+
+# Working directory format (full | short | basename)
+PATH_STYLE=short
+
+# Maximum visible length when PATH_STYLE=short (integer 12..120)
+PATH_MAX_LEN=36
+
+# Per-feature toggles (true | false)
+
+# Display user@host identity segment
+FEAT_USERHOST=true
+
+# Restrict user@host display to SSH sessions or root (EUID 0)
+FEAT_USERHOST_SSH_ONLY=false
+
+# Display working directory segment
+FEAT_CWD=true
+
+# Display [ro] indicator when the current directory is not writable
+FEAT_READONLY=true
+
+# Display Git repository status segment
+FEAT_GIT=true
+
+# Display working-tree dirty markers inside the Git segment
+FEAT_GIT_DIRTY=true
+
+# Display upstream ahead/behind counters inside the Git segment
+FEAT_GIT_AHEAD_BEHIND=true
+
+# Display [err:N] indicator on non-zero previous command exit status
+FEAT_EXIT_STATUS=true
+
+# Display [jobs:N] indicator when background jobs are active
+FEAT_JOBS=true
+
+# Display active Python/Conda/Pyenv virtual environment badge
+FEAT_VENV=true
+
+# Display [ssh] indicator inside SSH sessions
+FEAT_SSH=true
+
+# Display (chroot) indicator when debian_chroot is set
+FEAT_CHROOT=true
+
+# Display container badge when running inside a detected container
+FEAT_CONTAINER=true
+
+# Display [HH:MM:SS] local clock badge
+FEAT_TIME=false
+
+# Display ERROR-colored # prompt mark instead of $ when EUID is 0
+FEAT_ROOT_MARK=true
