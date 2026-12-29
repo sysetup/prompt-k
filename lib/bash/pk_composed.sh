@@ -153,13 +153,13 @@ pk_composed_preset_get() {
   fi
 }
 
-# Purpose: Read an effective config setting from prompt_kit_config_get or local fallback.
+# Purpose: Read an effective config setting from prompt_k_config_get or local fallback.
 # In: key, out_var; Out: none; Status: 0 ok, 1 unknown key.
-# Globals: reads _PK_COMPOSED_FALLBACK, optional prompt_kit_config_get; Prereqs: none; Effects: sets out_var.
+# Globals: reads _PK_COMPOSED_FALLBACK, optional prompt_k_config_get; Prereqs: none; Effects: sets out_var.
 _pk_composed_setting() {
   local _pks_key="$1" _pks_out="$2" _pks_val=''
-  if declare -F 'prompt_kit_config_get' >/dev/null 2>&1; then
-    prompt_kit_config_get "${_pks_key}" '_pks_val' || _pks_val=''
+  if declare -F 'prompt_k_config_get' >/dev/null 2>&1; then
+    prompt_k_config_get "${_pks_key}" '_pks_val' || _pks_val=''
   fi
   if [[ -z "${_pks_val}" ]]; then
     [[ -v "_PK_COMPOSED_FALLBACK[${_pks_key}]" ]] || return 1
@@ -206,12 +206,12 @@ _pk_composed_collect_features_csv() {
 
 # Purpose: Apply a built-in named preset to active settings and recompile the pipeline.
 # In: preset name; Out: none; Status: 0 applied, 1 unknown preset or compile failure.
-# Globals: writes _PK_COMPOSED_FALLBACK, optional prompt_kit_config_set; Prereqs: leaf modules; Effects: updates active preset and compiled plan.
+# Globals: writes _PK_COMPOSED_FALLBACK, optional prompt_k_config_set; Prereqs: leaf modules; Effects: updates active preset and compiled plan.
 pk_composed_apply_preset() {
   local preset="${1:-}" path_style='' key='' val='' has_setter='false'
   (( $# == 1 )) || return 1
   pk_composed_is_preset "${preset}" || return 1
-  if declare -F 'prompt_kit_config_set' >/dev/null 2>&1; then
+  if declare -F 'prompt_k_config_set' >/dev/null 2>&1; then
     has_setter='true'
   fi
   path_style="${_PK_COMPOSED_PRESET_PATH_STYLE["${preset}"]}"
@@ -220,16 +220,16 @@ pk_composed_apply_preset() {
   _PK_COMPOSED_FALLBACK['SYMBOLS']='inherit'
   _PK_COMPOSED_FALLBACK['PATH_STYLE']="${path_style}"
   if [[ "${has_setter}" == 'true' ]]; then
-    prompt_kit_config_set 'PRESET' "${preset}" || return 1
-    prompt_kit_config_set 'SHAPE' 'inherit' || return 1
-    prompt_kit_config_set 'SYMBOLS' 'inherit' || return 1
-    prompt_kit_config_set 'PATH_STYLE' "${path_style}" || return 1
+    prompt_k_config_set 'PRESET' "${preset}" || return 1
+    prompt_k_config_set 'SHAPE' 'inherit' || return 1
+    prompt_k_config_set 'SYMBOLS' 'inherit' || return 1
+    prompt_k_config_set 'PATH_STYLE' "${path_style}" || return 1
   fi
   for key in "${_PK_COMPOSED_FEAT_KEYS[@]}"; do
     pk_composed_preset_get "${preset}" "${key}" 'val' || return 1
     _PK_COMPOSED_FALLBACK["${key}"]="${val}"
     if [[ "${has_setter}" == 'true' ]]; then
-      prompt_kit_config_set "${key}" "${val}" || return 1
+      prompt_k_config_set "${key}" "${val}" || return 1
     fi
   done
   pk_composed_recompile
@@ -284,8 +284,8 @@ pk_composed_recompile() {
   _PK_COMPOSED_COLOR="${color}"
   _PK_COMPOSED_THEME="${theme}"
   _PK_COMPOSED_COLOR_ENV_KEY="${NO_COLOR:+1}|${TERM:-}|${COLORTERM:-}"
-  if declare -F 'prompt_kit_state_get' >/dev/null 2>&1; then
-    prompt_kit_state_get 'config_rev' 'rev' || rev=''
+  if declare -F 'prompt_k_state_get' >/dev/null 2>&1; then
+    prompt_k_state_get 'config_rev' 'rev' || rev=''
     [[ "${rev}" =~ ^[0-9]+$ ]] && _PK_COMPOSED_SYNCED_REV="${rev}"
   fi
   PK_COMPOSED_COMPILED='true'
@@ -492,8 +492,8 @@ pk_composed_build_prompt() {
     pk_composed_recompile || true
     return "${_pkbp_ret}"
   fi
-  if declare -F 'prompt_kit_state_get' >/dev/null 2>&1; then
-    prompt_kit_state_get 'config_rev' '_pkbp_rev' || _pkbp_rev=''
+  if declare -F 'prompt_k_state_get' >/dev/null 2>&1; then
+    prompt_k_state_get 'config_rev' '_pkbp_rev' || _pkbp_rev=''
   fi
   _pk_composed_columns '_pkbp_cols'
   _pk_composed_is_narrow "${_PK_COMPOSED_ADAPTIVE}" "${_pkbp_cols}" "${_PK_COMPOSED_THRESHOLD}" '_pkbp_narrow'
