@@ -1,479 +1,864 @@
 ---
 title: "Technical RFC for prompt-k presets and terminal layout"
 description: >-
-  This proposal defines how an interactive Bash prompt can compose reusable layouts from independently styled information blocks. It covers standalone use, optional shell integration, input safety, terminal width, color transitions, icon selection and system readings. It compares existing prompt designs, identifies constraints observed in the current implementation and specifies how to migrate older settings. Requirements, examples and acceptance checks connect each design decision to a staged development plan and a recovery path.
+  This proposal defines a declarative layout and styling architecture for a standalone interactive Bash prompt engine with optional host integration. It replaces fixed prompt shapes with configurable multi-row layouts, left and right columns, registered information blocks, freely replaceable block and group delimiters, customizable block and line connectors, and column fill. All visual symbols rely strictly on native operating-system characters, box drawing, arrows, and printable ASCII typography with automatic fallback and zero external icon packs. The specification covers component inheritance, deterministic terminal width fitting, Linux system telemetry, atomic preset persistence, migration boundaries, and phased verification gates.
 topics:
   - "bash"
   - "prompt-layout"
   - "terminal-rendering"
   - "presets"
+  - "native-symbols"
   - "readline"
   - "shell-integration"
   - "system-metrics"
 use_when:
-  - "Reviewing the architecture of configurable terminal prompt layouts."
-  - "Planning implementation, migration and acceptance tests for interactive Bash prompts."
-  - "Checking the boundary between a prompt engine and an optional shell host."
+  - "Reviewing the blueprint and contracts for configurable multi-row terminal prompt layouts."
+  - "Planning implementation, test harnesses, migration, and acceptance verification for interactive Bash prompts."
+  - "Validating the independence boundary between a prompt engine and an optional modular shell host."
 not_for:
-  - "Looking up commands available in the current release."
-  - "Installing shell startup files, fonts or third-party prompt engines."
+  - "Looking up CLI subcommands or configuration keys shipped in the current release."
+  - "Installing shell startup files, third-party fonts, external icon packs, or external prompt engines."
 ---
 
 # Technical RFC for prompt-k presets and terminal layout
 
 **Specification ID:** `TECHNICAL-RFC@core`.
 
-## Review and recommendation
+## Contents
 
-**PK-RFC-001** · `draft` · 2027-01-01 · Internal. Codex prepared this analysis for the repository owner, operators and maintainers of `prompt-k` and `bashrc.d`. Review this file by requirement ID in the project discussion or commissioning conversation. Review stays open until the repository owner explicitly decides the proposal and addresses blocking objections. No implementation or deployment has been approved.
+- [Proposal identity and recommendation](#proposal-identity-and-recommendation)
+- [Motivation, goals, and non-goals](#motivation-goals-and-non-goals)
+- [Proposed technical design](#proposed-technical-design)
+- [Alternatives considered and tradeoffs](#alternatives-considered-and-tradeoffs)
+- [Cross-cutting impacts, migration, and risks](#cross-cutting-impacts-migration-and-risks)
+- [Open questions, review feedback, and disposition](#open-questions-review-feedback-and-disposition)
+- [Baseline evidence appendix](#baseline-evidence-appendix)
 
-**Recommendation.** Keep one Bash engine. A preset describes the rows, the ordered blocks on each side and their appearance. A block supplies information. The renderer draws the boundaries between the blocks that actually appear. The final symbol marks where Readline takes over. This allows a change of colors, a missing battery or a hidden Git block without a second layout engine.
+## Proposal identity and recommendation
 
-The requester selected these constraints during review. Only upper rows may have a right column. The native three-row preset shows system information, context and then input, with other arrangements available to custom presets. CPU, memory and battery belong in the first delivery when available. Presets are editable data with an explicit save-as operation. The release switches directly to `lines` with a migration guide.
+- **Proposal ID:** `PK-RFC-001` (draft revision `2`, updated `2027-01-02`, Classification: `Internal`).
+- **Lifecycle state:** `draft` (pending explicit repository-owner review and disposition).
+- **Authoring and ownership:** Prepared for `SYSETUP.COM` (`Carlos HRG`, repository owner and maintainer; documentation governance via `Host Documentation Authority`).
+- **Affected systems:** `prompt-k` (standalone interactive Bash prompt engine and drop-in bundle) and `bashrc.d` (`modules/prompt.sh` integration boundary only; zero `bashrc.d` source edits required).
+- **Review process and deciding authority:** Review proceeds by requirement ID (`R01`–`R22`) and open question (`Q01`–`Q09`) in the commissioning thread. The repository owner alone holds authority to transition this proposal to `accepted`, `rejected`, `deferred`, or request further revision. Silence or review-window expiry never constitutes acceptance. Accepting this RFC remains strictly separate from implementation, release, or host installation.
 
-- [Evidence and goals](#evidence-and-goals)
-- [Requirements and acceptance](#requirements-and-acceptance)
-- [Operating model](#operating-model)
-- [Preset contract](#preset-contract)
-- [Rendering and visual design](#rendering-and-visual-design)
-- [System readings](#system-readings)
-- [Research and tradeoffs](#research-and-tradeoffs)
-- [Impacts and safeguards](#impacts-and-safeguards)
-- [Migration and delivery](#migration-and-delivery)
-- [Review record](#review-record)
+**Recommendation.** Extend the single pure-Bash engine into a data-driven layout compiler and terminal renderer governed by declarative preset files under `presets/<name>.conf` (built-ins) and `$XDG_CONFIG_HOME/prompt-k/presets/<name>.conf` (user-owned). Separate structural geometry (`lines`: `singleline`, `twoline`, `threeline`) from decoration. Make every visual element—block delimiters, column group delimiters, block connectors, per-block outgoing overrides, line prefixes/suffixes, column fill, native block markers, interior padding, prompt mark, and foreground/background colors—independently configurable literal data. Eliminate all external icon-pack and patched-font integration: build every graphic symbol exclusively from native operating-system printable ASCII and a curated, finite, verified single-cell standard Unicode allowlist (box drawing, block elements, geometric pointers, arrows, and typographic punctuation) with automatic deterministic ASCII fallback.
 
-## Evidence and goals
+**Confirmed requester directives vs. open decisions.** This revision incorporates every direction explicitly commissioned by the repository owner: bidirectional independence between `prompt-k` and `bashrc.d`; replacing `shape` with `lines` (`singleline`, `twoline`, `threeline`); per-row multi-block left/right columns with stable block IDs and `enable`/`disable`; full per-component customizability of delimiters (for example `(block)` changed to `[block]`), connectors (`──` changed to `-` or `─╼➤`), line connectors, column fill, colors, and prompt mark; eliminating all external icon integration in favor of native OS characters and ASCII/Unicode line-art; editable, custom, and from-scratch presets; native three-row layout convention (`system info` -> `context` -> `input`); and minimal scope without unrequested features. All remaining design choices that were not explicitly decided by the owner are tracked visibly as `open` in [Open questions, review feedback, and disposition](#open-questions-review-feedback-and-disposition).
 
-### What exists
+## Motivation, goals, and non-goals
 
-The baseline is `prompt-k` at `35fec62` and `bashrc.d` at `5e488bb`. Paths in this table are relative to the named repository. The remaining design sections describe a proposal. The new settings and commands do not work in these revisions.
+### Problem statement and drivers
 
-| Evidence | Implication |
-| --- | --- |
-| `prompt-k/README.md:15–19,31–59,173–214` and `prompt.conf.example:1–83` describe Bash 5.2+, five built-ins, ASCII, a session CLI and a strict configuration file. | This changes the public contract. Preserve the working entry points, existing names of presets and color controls. |
-| `prompt-k/init.sh:25–91` and `prompt_k.sh:177–193,376–434,520–560,628–724` handle trust, mode selection, the previous prompt and hooks. | Both activation paths can feed the same configuration and rendering pipeline. Only standalone currently reads the user-level `prompt.conf`. |
-| `bashrc.d/loader.sh:86–124` and `modules/prompt.sh:43–140,156–168` check a named style, call its render hook and tear it down on a switch. | The host already accepts the bundle and can supply its own prompt on failure. No host source change is required for discovery. |
-| `prompt-k/lib/bash/pk_composed.sh:24–101,210–291,455–517` and `pk_layout.sh:102–130,249–284` fix the order, wrapping and separators in code. | `boxed` emits the same one newline as `twoline`. The visible difference belongs to decoration. Narrow mode currently forces a single row. |
-| `prompt-k/lib/bash/pk_segments.sh:24–37,50–79,152–183,252–266` and `pk_context.sh:308–316,383–432` already separate identity data but present one `userhost` block. | Expose `user` and `host` from the same reading. Move brackets and the final mark out of information formatting. |
-| `prompt-k/lib/bash/pk_render.sh:195–231,250–319,325–412` encodes a semantic color per token. `prompt_k_cli.sh:24–42,548–595,644–667` maps toggles and checks preset names. | Resolve foreground and background separately. Derive CLI validation and help from the same registries used by the compiler. |
+Baseline inspection of `prompt-k@35fec62` and `bashrc.d@5e488bb` (detailed in [Baseline evidence appendix](#baseline-evidence-appendix)) confirms that independence and trust enforcement already work, while layout composition cannot express the commissioned requirements:
 
-### Reproduced behavior
+- **Coupled geometry and decoration:** `pk_layout.sh` mixes row count with ASCII framing (`SHAPE=boxed` emits the same single newline as `twoline`) and forces narrow widths down to a single row.
+- **Hardcoded topology and presets:** `pk_composed.sh` stores built-in presets in Bash associative arrays, hardcodes segment order and separators in `pk_layout.sh`, and merges `user` and `host` into one `userhost` token inside `pk_segments.sh`.
+- **Single-slot color model and missing chrome contracts:** `pk_render.sh` binds one foreground SGR string per token with no background colors, no surface transitions, no group delimiters, and no right-aligned upper columns.
+- **Missing test harness and observed hook defect:** `prompt-k` ships no committed `tests/` tree, and real-TTY probes revealed that a scalar `PROMPT_COMMAND` peer hook can mask `[err:N]` even when the next command sees nonzero `$?`.
 
-The checks used Bash 5.2.37, private copies verified byte for byte, a disposable home, no startup profiles, a pseudo-terminal and the host's `theme,prompt` modules for the main integration matrix. A separate run omitted `theme`. The work directory was outside Git. The shell had a synthetic container value and a bounded Git discovery path. The results apply to those fixtures. Other terminals, job-control setups and host modules require separate validation.
+### Goals and non-goals
 
-| Probe | Observed on the baseline |
-| --- | --- |
-| Standalone, host default without a bundle, host selecting a missing bundle, host with the bundle. Repeat each with scalar and indexed `PROMPT_COMMAND`. | All eight cases passed. Standalone honored the user preset. Integrated mode honored the bundle preset. Repeated activation kept one hook. Default and distro recovery worked. The separate host run without `theme` used the built-in palette and restored the distro prompt. |
-| Disable and re-enable Git, preview another preset, disable and re-enable the engine, change styles. | Git left and rejoined the requested sensor set. Preview preserved `PS1`. Deactivation restored the previous prompt and peer hooks in the tested cases. |
-| Five native presets at 96 columns, then `boxed` at 59 and 60 columns. | `default`, `minimal` and `compact` used one row. `twoline` and `ops` used two. `boxed` changed from one row at 59 to two at 60. |
-| Unknown `LINES` key in a reload or in a host bundle, `NO_COLOR` and noninteractive loading. | Reload returned 1 and preserved the active state. The host recovered to its default. Color suppression and quiet noninteractive loading passed. |
-| Run `false` in a real prompt loop with a prior `:` command. | With a scalar hook the error badge disappeared despite the next command seeing status 1. With an indexed peer or no peer, `[err:1]` appeared. Directly testing the hook alone missed the difference. |
-| Compare Bash character counts with GNU `wc -L` under `C.UTF-8`. | ASCII `a` measured 1/1, `界` measured 1/2 and `e` plus a combining acute accent measured 2/1. Character counts cannot guarantee a screen column. |
+**Goals:**
 
-### Scope and goals
+1. Preserve full bidirectional independence between `prompt-k` (standalone via `init.sh`) and `bashrc.d` (optional bundle under `custom.d/prompt/prompt_k/`).
+1. Express any `singleline`, `twoline`, or `threeline` layout declaratively from independently styled blocks, columns, group/block delimiters, connectors, fill, and prompt mark.
+1. Render crisp, balanced terminal artwork using strictly OS-native Unicode line-art/arrows and printable ASCII with deterministic width accounting and automatic ASCII downgrade.
+1. Support native data-file presets, from-scratch custom presets, explicit safe saving/updating of user presets, isolated previews, and pure-Bash Linux telemetry (`time`, `cpu`, `memory`, `battery`).
+1. Bound per-prompt execution work, protect Readline cursor integrity across resizes and `promptvars` modes, and establish a committed, zero-dependency automated verification suite.
 
-Success means an operator can save a working preset, change one block, preview it, use it in either mode and recover the original prompt without modifying shell startup files. A missing provider leaves no separator. Input remains editable at the correct cursor position. Idle rendering performs no polling, background updates, network requests or automatic writes.
+**Non-goals (explicit exclusions):**
 
-Keep Linux and interactive GNU Bash 5.2+ as the target. Exclude executable extensions, a general template language, timers, animations, an interactive editor, font installation, right-side editing hooks and new sensors beyond the three requested. The screenshots guide grouping, proportions, icon use and color. Their window chrome, glow, clock update behavior and command-duration display are outside scope.
+- External icon packs, Nerd Fonts, Powerline Private Use Area (`U+E000`–`U+F8FF`, `U+F0000`+) codepoints, emoji glyphs, font binaries, font installers, or runtime icon-map loaders.
+- Executable user plugins, general template languages, `source`/`eval` of configuration data, or per-block external scripts.
+- Background daemons, async workers, timers, live-ticking clocks, animations, interactive TUI preset editors, or automatic writes to `$HOME/.bashrc`.
+- Global `DEBUG` or `WINCH` traps, right-aligned Readline editing hooks (`RPROMPT`-style input-line editing), command-duration tracking, or telemetry sensors beyond `time`, `cpu`, `memory`, and `battery`.
+- Window chrome, drop shadows, or terminal-emulator glow effects visible in reference screenshots.
 
-## Requirements and acceptance
+### Verdict on the proposed component model
 
-All requirements below are mandatory for the proposed release. **P0** protects the usable shell and data. **P1** delivers the requested presentation and control. Each requirement ID doubles as a test case ID. The artifact column names the responsible unit under `prompt-k` unless explicitly marked as a host test. Library basenames refer to `lib/bash/`. **All proposed checks are unrun** until implemented. Baseline observations above establish regression cases only.
+Commissioned item 11 requires validating whether the user's proposed component breakdown is sound, minimal, maintainable, and ergonomic before implementation.
 
-| ID | Priority | Required outcome and reason | Owner and artifact | Acceptance test | Gate |
+| Proposed component | Verdict | Architectural placement and rationale |
+| --- | --- | --- |
+| Line (`singleline`, `twoline`, `threeline`) | **Confirmed** | Primary vertical container (`1..3` ordered rows). Decoupling line count from framing eliminates the `boxed` category error. |
+| Column (left / right) | **Confirmed** | Horizontal anchor per row (`left` on every row, optional `right` on upper rows). Keeping columns as ordered ID lists keeps composition flat and predictable. |
+| Block (stable ID) | **Confirmed** | Atomic information unit from a closed 16-ID registry, placed `0..1` times per preset. Enables unambiguous `enable`/`disable` and single-pass sensor deduplication. |
+| Block delimiters | **Confirmed** | Per-block `OPEN`/`CLOSE` strings (for example `(cwd)` changed to `[cwd]` or `[[user]]`) inheriting optional preset defaults. Travel with the block and vanish when the block is empty. |
+| Block connector | **Confirmed** | Per-column default join (`──`, `-`, `->`, `─╼➤`, `" │ "`) plus optional per-block outgoing override (`AFTER`). Emitted strictly between adjacent visible blocks so hidden blocks leave zero stray punctuation. |
+| Line connector | **Confirmed (refined as row properties)** | Modeled as per-row `PREFIX` (`"┌── "`, `"├── "`, `"└── "`, `+--`) and upper-row `SUFFIX` (`──┤`, `--+`) rather than a separate graph entity. Preserves flat parsing and eliminates dangling cross-row state. |
+| Column connector | **Confirmed (as repeating fill)** | Single-cell `FILL` (`" "`, `─`, `┄`, `·`, `.`) repeated across `gap = W - L - R` on upper rows with both columns visible. Cleanly separated from block joins. |
+| Prompt mark | **Confirmed** | Dedicated required final-row token (`$`, `>`, `❯`, `➤`, `─╼➤`) followed by one ordinary space before Readline input. Keeps root and error policies independent of data blocks. |
+
+**Four minimal structural additions required for completeness without scope creep:**
+
+1. **Column (group) delimiters (`LINE_n_LEFT_OPEN`/`CLOSE`, `LINE_n_RIGHT_OPEN`/`CLOSE`):** Required to enclose an entire row group such as `[ 22:14 | CPU 12% | MEM 34% | BAT 87% ]` (reference screenshot 2), which block-level delimiters alone cannot express.
+1. **Interior block padding (`BLOCK_<ID>_PAD`):** Required so colored-background blocks gain clean `1`-cell breathing room without polluting delimiter strings or breaking empty-block suppression.
+1. **Native block marker (`BLOCK_<ID>_MARKER`):** Short optional native OS label or single-cell glyph (for example `"CPU "`, `"MEM "`, `"» "`, `"▸ "`) decoupled from formatted data and delimiters, replacing external icon packs cleanly.
+1. **Adjacent-surface transition contract (`JOIN_STYLE=surface` + thin divider + end caps):** Required to join contrasting block backgrounds harmoniously using strictly native OS characters (`▌`, `▐`, `▏`, `▕`, `▸`, `◂`, `│`, `|`) without Private Use Area fonts.
+
+With those four bounded additions, the component hierarchy (`Preset -> Line -> Column -> Block`) is minimal, acyclic, representable in flat literal `KEY=value` files, and straightforward to maintain in pure Bash.
+
+### Requirements and acceptance criteria
+
+All requirements below are mandatory for the proposed release. **P0** protects shell usability, cursor integrity, and data safety. **P1** delivers the commissioned layout, typography, telemetry, and preset features. Each ID doubles as a verification case ID. Artifact basenames under `lib/bash/` belong to `prompt-k` unless marked otherwise. **All proposed checks remain unrun until implemented.**
+
+| ID | Priority | Required outcome | Primary owner | Acceptance test | Gate |
 | --- | --- | --- | --- | --- | --- |
-| R01 | P0 | Run independently of the host for bare Bash users. | Entry · `init.sh` | With no host symbols or files, activate twice, see one hook, then restore the original prompt. | M0, M5 |
-| R02 | P0 | Keep the host usable without the optional engine. | Host contract · `modules/prompt.sh` | Select default, missing, invalid and valid bundles. Switch back to distro. Check warnings, output and peer hooks. | M0, M5 |
-| R03 | P0 | Preserve command status and caller state across the lifecycle. | Lifecycle · `prompt_k.sh` | Run `false`, a success and a nonzero exit in scalar and array prompt loops. Check the badge, next status, peer order and teardown. | M0, M5 |
-| R04 | P1 | Select exactly one, two or three logical rows independently of decoration. | Compiler · `pk_layout.sh` | Each valid selection yields zero, one or two intentional newlines at sufficient width. Reject all other values. | M1 |
-| R05 | P1 | Allow ordered left and right lists on each upper row for edge alignment. | Compiler · `pk_layout.sh` | Permute two blocks on each side of both upper rows. Verify order and the last visible cell at 80 and 120 columns. | M2 |
-| R06 | P0 | Keep a single, editable final row. | Encoder · `pk_render.sh` | Reject final right lists. Type, wrap, recall, insert, resize and erase long commands with exactly one trailing mark. | M2, M5 |
-| R07 | P1 | Address each information block by a stable ID for placement and toggling. | Registry · `pk_segments.sh` | Move each ID across legal positions. Reject invalid and repeated IDs. Toggle one without moving its neighbors. | M1 |
-| R08 | P1 | Style one block without changing any other block. | Styles · `pk_render.sh` | Change only `cwd` foreground, background, padding, icon and paired delimiters. Only its own span and touching transitions may change. | M2 |
-| R09 | P1 | Connect only visible neighbors to avoid stray decoration. | Composer · `pk_composed.sh` | Hide the middle, first, last and all blocks. Check joins, caps, line prefixes, column fill and resets. | M2 |
-| R10 | P1 | Allow interchangeable icon sets with a readable fallback. | Glyph mapping · `pk_render.sh` | Exchange two maps, omit one symbol and repeat in a non-UTF locale. Preserve labels and values. | M3 |
-| R11 | P1 | Supply usable presets at all heights. | Presets · `pk_composed.sh` | Check the five current names plus `blocks` and `system`, including the three-row convention and a custom rearrangement. | M4 |
-| R12 | P1 | Let operators author a preset from scratch using data only. | Reader · `prompt_k.sh` | Load the minimal example in both modes. Move a block by editing two lists and reload. | M1, M4 |
-| R13 | P0 | Persist a reusable copy only on explicit request. | Storage · `prompt_k.sh` | Round-trip a modified native preset. Fail on collision, symlink, interruption or concurrent creation without changing an existing file. | M4 |
-| R14 | P0 | Keep preview and failed loads isolated from the active prompt. | Session · `prompt_k_cli.sh` | Compare state, hooks, host palette, CPU baseline and files before and after preview or malformed input. | M1, M4 |
-| R15 | P0 | Treat visual settings and changing text as inert data. | Parser and encoder · `prompt_k.sh`, `pk_render.sh` | Test control bytes, prompt escapes, quotes, literal dollar signs and shell-like path text with `promptvars` on and off. No expansion or cursor control may escape. | M2, M4 |
-| R16 | P0 | Keep output readable when space or color is limited. | Width and fallback · `pk_layout.sh`, `pk_render.sh` | Test widths 20, 40, 59, 60, 80, 120, unset and invalid. Repeat with color disabled, wide text and combining marks. | M2, M5 |
-| R17 | P1 | Show sampled CPU activity when measurable. | Provider · `pk_context.sh` | Verify first sample, known deltas, zero interval, counter decrease and re-enable. | M3 |
-| R18 | P1 | Show estimated memory use when available. | Provider · `pk_context.sh` | Verify known units, zero usage, missing keys and invalid totals. | M3 |
-| R19 | P1 | Show battery charge when reported. | Provider · `pk_context.sh` | Test no battery, unplug, 0%, 100%, multiple batteries and a peripheral. | M3 |
-| R20 | P0 | Bound per-prompt work to protect interaction speed. | Execution · `pk_composed.sh` | Count reads and subprocesses, then compare warm latency against the performance budget. | M3, M5 |
-| R21 | P0 | Make the breaking change diagnosable and reversible. | CLI, `README.md` and `prompt.conf.example` | Run the migration cases below, exercise an old file, then restore the matching old bundle and settings. | M5 |
+| `R01` | P0 | Run standalone in bare interactive Bash with zero `bashrc.d` files or symbols. | `init.sh`, `prompt_k.sh` | Activate twice with no host present; verify single hook attachment and clean `PS1` restoration on `off`. | `M0`, `M5` |
+| `R02` | P0 | Keep `bashrc.d` fully functional without `prompt-k` and with invalid or valid `prompt_k` bundles. | `bashrc.d/modules/prompt.sh` (test target) | Select `default`, missing, malformed, and valid bundles; switch to `distro`; check stderr, `PS1`, and peer hooks. | `M0`, `M5` |
+| `R03` | P0 | Preserve foreground exit status, peer `PROMPT_COMMAND` hooks, and caller shell state across lifecycle. | `prompt_k.sh` | Run `false`, success, and nonzero exit in real PTY prompt loops with scalar, dense-array, and sparse-array peers. | `M0`, `M5` |
+| `R04` | P1 | Select exactly `singleline`, `twoline`, or `threeline` independently of borders or framing. | `lib/bash/pk_layout.sh` | Verify `0`, `1`, or `2` intentional newlines at sufficient width; reject `boxed` and any unknown height. | `M1` |
+| `R05` | P1 | Support ordered left and right columns on every upper row anchored to screen edges. | `lib/bash/pk_layout.sh`, `pk_render.sh` | Permute blocks on both sides of rows 1 and 2; verify order and final right-edge cell at `80` and `120` columns. | `M2` |
+| `R06` | P0 | Keep the final row single-column and Readline-safe for long wrapped input. | `lib/bash/pk_render.sh` | Reject final-row right columns and suffixes; type, wrap, recall, edit, resize, and erase commands with exact cursor sync. | `M2`, `M5` |
+| `R07` | P1 | Address every information block by a closed stable ID with `0..1` placement, `enable`/`disable`, and identity mutual exclusion. | `lib/bash/pk_segments.sh`, `pk_layout.sh` | Move each ID across legal slots; reject invalid IDs, duplicate placements, and `userhost` co-placed with `user` or `host`; toggle without reordering neighbors. | `M1` |
+| `R08` | P1 | Style every block independently (fg, bg, delimiter fg, marker fg, padding, native marker, delimiters, outgoing join). | `lib/bash/pk_render.sh` | Mutate only `cwd` styling and delimiters; verify zero unintended changes on neighboring blocks except touching surface boundaries. | `M2` |
+| `R09` | P1 | Make every delimiter and connector freely replaceable literal data and suppress orphan chrome on empty blocks or columns. | `lib/bash/pk_composed.sh`, `pk_render.sh` | Swap `(cwd)` -> `[cwd]`, `──` -> `-` -> `─╼➤`, group `[ ... ]` -> `( ... )`, line prefixes, fill, and mark; hide first, middle, last, and all blocks verifying zero stray joins or caps. | `M2` |
+| `R10` | P1 | Use strictly native OS symbols (printable ASCII + curated 1-cell standard Unicode allowlist) with zero external icon packs and automatic ASCII downgrade. | `lib/bash/pk_render.sh`, `pk_segments.sh` | Verify zero PUA/emoji/external-icon loads; reject non-allowlisted chrome; test `SYMBOL_MODE=unicode` vs `ascii`, `LC_ALL=C`, and `TERM=dumb` for complete readable fallback. | `M3a` |
+| `R11` | P1 | Ship all built-in presets (`default`, `minimal`, `compact`, `stacked`, `framed`, `ops`, `blocks`, `system`) as declarative data files under `presets/`. | `presets/*.conf`, `pk_composed.sh` | Load all eight built-ins through the user-preset parser; verify height, three-row convention on `system`, and custom rearrangements. | `M4` |
+| `R12` | P1 | Author from-scratch presets as pure data files and discover available presets via `prompt_k presets`. | `prompt_k.sh`, `prompt_k_cli.sh` | Load minimal from-scratch file in both modes; move blocks by editing lists; verify `prompt_k presets` lists native and user presets with source and height. | `M1`, `M4` |
+| `R13` | P0 | Persist custom presets strictly on explicit `save` with atomic create and `--force` update for user-owned presets only. | `prompt_k.sh` | Round-trip edited native preset to new name; reject overwrite without `--force`, built-in name clobber, symlinks, and concurrent save races; allow atomic `--force` update of regular user preset. | `M4` |
+| `R14` | P0 | Keep `preview` and failed loads isolated and report effective diagnostics in `status` and `doctor`. | `lib/bash/prompt_k_cli.sh` | Diff active state, hooks, CPU baseline, host theme, and files across preview and malformed reload; verify `status`/`doctor` report preset source, height, symbol mode, fallback reason, and per-block state. | `M1`, `M4` |
+| `R15` | P0 | Parse presets and dynamic inputs strictly as bounded inert data safe under `promptvars` on and off. | `prompt_k.sh`, `pk_segments.sh`, `pk_render.sh` | Fuzz lengths, control/C1 bytes, NUL/BOM/CR, `$()`, backticks, `\\`, quotes, and colons across paths, branches, and config fields. | `M2`, `M4` |
+| `R16` | P0 | Guarantee readable fitting, color downgrade, and light/dark legibility across constrained terminals. | `lib/bash/pk_layout.sh`, `pk_render.sh` | Test widths `20`, `40`, `59`, `60`, `80`, `120`, unset, invalid; test truecolor, 256, 16/8, `NO_COLOR`, `TERM=dumb`, wide CJK paths, and combining marks. | `M2`, `M5` |
+| `R17` | P1 | Collect sampled CPU busy percentage via pure Bash `/proc/stat` reads when placed and enabled. | `lib/bash/pk_context.sh` | Verify zero forks, baseline-only first render, known tick deltas, zero-delta skip, counter-decrease reset, and re-enable reset. | `M3b` |
+| `R18` | P1 | Collect estimated memory usage percentage via pure Bash `/proc/meminfo` reads when placed and enabled. | `lib/bash/pk_context.sh` | Verify zero forks, matching units, genuine `0%`, missing keys, and nonpositive total rejection. | `M3b` |
+| `R19` | P1 | Collect system battery percentage(s) via pure Bash `/sys/class/power_supply` reads with prompt-time TTL cache. | `lib/bash/pk_context.sh` | Verify zero forks, absent battery, peripheral exclusion (`scope=Device`), `present=0`, `0%`, `100%`, multiple batteries (`/`-joined), and TTL reuse without background timers. | `M3b` |
+| `R20` | P0 | Bound steady-state per-prompt work and latency. | `lib/bash/pk_composed.sh` | Assert zero subprocesses outside Git, zero sensor reads for disabled/unplaced blocks, zero config I/O on redraw, and p95 latency within budget. | `M3b`, `M5` |
+| `R21` | P0 | Provide diagnosable breaking migration diagnostics and clean rollback. | `prompt_k_cli.sh`, `README.md`, `prompt.conf.example` | Exercise deprecated `SHAPE`, `PRESET=twoline`, and `FEAT_*` inputs; verify clear migration diagnostics and full rollback to previous bundle/config pair. | `M5` |
+| `R22` | P0 | Deliver a committed, reproducible zero-dependency test harness under `tests/`. | `tests/run_tests.sh`, `tests/*.sh` | Execute full unit, parser, rendering, and `script(1)` PTY suites offline in a clean disposable home with exit `0`. | `M0`, `M5` |
 
-## Operating model
+### Commissioned-item traceability
 
-### Independence and ownership
+| Commissioned item | Requirement IDs | Primary design sections | Exit milestones |
+| --- | --- | --- | --- |
+| 0 · Independence `prompt-k` <-> `bashrc.d` | `R01`, `R02`, `R03` | Independence, ownership, and runtime flow | `M0`, `M5` |
+| 1 · Composable presets | `R11`, `R12`, `R13` | Configuration schema, key catalog, and storage lifecycle | `M1`, `M4` |
+| 2 · Replace `shape` with `lines` (`singleline`, `twoline`, `threeline`) | `R04`, `R21` | Component model; Direct migration guide | `M1`, `M5` |
+| 3 · Multi-block rows, independent styling, stable IDs, 1–2 columns | `R05`, `R06`, `R07`, `R08` | Prompt anatomy; Component model; Closed block registry | `M1`, `M2` |
+| 4 · Explicit blueprint, labeled components, universal delimiter/connector mutability | `R08`, `R09`, `R15` | Prompt anatomy; Component model; Universal customization | `M1`, `M2` |
+| 5 · Per-block backgrounds and harmonious neighbor transitions | `R08`, `R09`, `R16` | Native OS symbol art, width policy, and color craft | `M2`, `M3a` |
+| 6 (revised) · Native OS symbols, arrows, box drawing, ASCII art ONLY (zero external icons) | `R10`, `R15`, `R16` | Native OS symbol art, width policy, and color craft | `M3a` |
+| 7 · Native, edited, custom, and from-scratch presets | `R11`, `R12`, `R13`, `R14` | Configuration schema; Native presets | `M1`, `M4` |
+| 8 · Per-block responsibility, color, background, native marker, enclosure | `R07`, `R08`, `R09`, `R10` | Closed block registry; Universal customization | `M1`, `M2`, `M3a` |
+| 9 · Stable block IDs and `enable`/`disable` visibility | `R07`, `R14` | Closed block registry; Session semantics | `M1`, `M4` |
+| 10 · Architecture research across 8 reference projects | `R05`, `R09`, `R10`, `R20` | Reference research and component crosswalk | `M0` |
+| 11 · Minimal scope and explicit validation of proposed component model | `R04`–`R16`, `R20` | Verdict on the proposed component model; Non-goals | `M0`, `M5` |
+| 12 · Standard 3-line convention (`system` -> `context` -> `input`) | `R04`, `R06`, `R11` | Prompt anatomy; Native presets | `M2`, `M4` |
+| 13 · Tradeoffs, open questions, requirements, and phased delivery plan | `R01`–`R22` | Alternatives; Impacts and delivery; Open questions | `M0`–`M5` |
 
-`bashrc.d` chooses a **style**. Only the selected `prompt_k` style interprets a **preset**. The host never needs to understand rows, icon sets, sensors or user presets. Operators choose one activation path per shell.
+## Proposed technical design
+
+### Independence, ownership, and runtime flow
+
+`bashrc.d` selects a **style** (`PROMPT_STYLE=prompt_k`, `default`, or `distro`). Only `prompt-k` interprets **presets**, rows, columns, native symbol modes, and telemetry. Operators select strictly one activation path per interactive shell.
 
 ```text
-Bare interactive Bash                   bashrc.d
-        |                                  |
-     init.sh                        modules/prompt.sh
-        |                           /                \
-        |                    default / distro    trusted bundle
-        |                         |                   |
-  prompt_k_enable             host PS1        prompt_style_render
-        |                                             |
-        +-----------------> prompt_k.sh <-------------+
-                                 |
-               settings -> validated plan
-                                 |
-       requested data -> visible blocks -> measured rows
-                                 |
-                      encoding -> PS1 -> Readline
+Bare interactive Bash                         bashrc.d host
+         |                                          |
+      init.sh                               modules/prompt.sh
+         |                                 /                 \
+         |                         default / distro     trusted bundle
+         |                                |                   |
+  prompt_k_enable                     host PS1       prompt_style_render
+         |                                                    |
+         +---------------------> prompt_k.sh <----------------+
+                                      |
+               trust check -> parse presets/*.conf + prompt.conf
+                                      |
+                   validate closed schema -> compile flat plan
+                                      |
+        per-prompt: capture $? -> collect active sensors -> format blocks
+                                      |
+              filter empty -> measure cells -> fit/shed -> recompute joins
+                                      |
+                   resolve colors/fallback -> encode PS1 -> Readline
 ```
 
-| Mode | Contract on entry | Failure and release |
+| Mode | Activation contract | Failure and release |
 | --- | --- | --- |
-| Standalone | Source `init.sh` explicitly in interactive Bash. It checks the local tree and invokes `prompt_k_enable`. No host imports, globals or sibling searches required. | Failed activation leaves the prior shell usable. `prompt_k off` restores the saved prompt. |
-| Host alone | Keep `PROMPT_STYLE=default` or `distro`. The engine may be absent. | An explicitly selected missing, unsafe or ambiguous style warns and falls back to the built-in default. |
-| Integrated | Keep `custom.d/prompt/prompt_k/prompt_k.sh`, `PROMPT_STYLE=prompt_k` and the host's `safe_source_check`. Source passively. `prompt_style_render` starts the engine. | On switch, `prompt_style_teardown` releases the hook and CLI. The host chooses the next style. A failed render returns failure to the host. |
-| Noninteractive | Both startup paths return quietly. | No new prompt, hook, file or background activity. |
+| Standalone | Source `init.sh` in interactive Bash; trust-checks bundle and calls `prompt_k_enable`. Zero `bashrc.d` globals or files required. | Failed activation leaves prior `PS1` intact; `prompt_k off` restores saved `PS1` and detaches hook. |
+| Host alone | `PROMPT_STYLE=default` or `distro` with zero `prompt-k` files installed. | Missing, untrusted, or ambiguous bundle warns to stderr and falls back to built-in host default. |
+| Integrated | Drop bundle at `custom.d/prompt/prompt_k/`; `modules/prompt.sh` validates via `safe_source_check`, sources passively, and invokes `prompt_style_render`. | `prompt_style_teardown` detaches hook, clears cached state, and unsets `prompt_k` before switching styles. |
+| Non-interactive | Both `init.sh` and `prompt_style_render` return `0` silently. | Zero hooks, file reads, telemetry samples, or stderr noise. |
 
-Select the mode at the entry point. The mere presence of a function such as `theme_get` cannot establish host ownership. A second activation of the same owner is idempotent. If both paths are configured, require a clean release before a different owner takes over. Do not stack hooks or overwrite an unrelated style adapter.
+**Logical module ownership** (single Bash process, zero external daemons or plugin loaders):
 
-### Data and control flow
-
-The following responsibilities fit the existing files. They are logical boundaries within one process. There is no service, plugin loader or per-block shell script.
-
-| Owner | Receives | Produces and owns | Failure boundary |
-| --- | --- | --- | --- |
-| `prompt_k.sh` | Entry mode, trusted paths, literal files and session changes | Candidate settings, committed revision, prior `PS1`, hook ownership and explicit save | Reject before activating. Keep the previous valid revision on reload failure. |
-| `lib/bash/prompt_k_cli.sh` | Arguments and current session | Validated requests, existing help, status, doctor and preview | Return 2 for usage, 1 for operational failure, 0 for success. Diagnostics go to standard error. Never exit the caller. |
-| `lib/bash/pk_composed.sh` | Candidate settings and preset definitions | One resolved preset, execution plan reference and one frame per prompt | Publish complete frames only. Preview uses disposable state. |
-| `lib/bash/pk_layout.sh` | Registered IDs, row lists, enabled flags and available width | Ordered positions, unique required readings, width allocation and overflow decisions | Reject invalid topology. Reduce visible detail only for the current frame. |
-| `lib/bash/pk_context.sh` | Requested readings and captured command status | Typed values or absence, plus one previous CPU sample per active shell | A failed optional reading removes its own value. No terminal formatting here. |
-| `lib/bash/pk_segments.sh` | Registry, sanitized values and detail switches | Visible plain text, semantic role and icon key per ID | Empty or inapplicable data emits no block. |
-| `lib/bash/pk_render.sh` | Measured visible neighbors, style and terminal capabilities | Decorated spans, fill, validated SGR and final `PS1` or preview bytes | Drop unsafe or unsupported presentation. Preserve readable input. |
-
-1. **Activate or reload.** Verify origin and parse all inputs. Resolve the selected preset and validate the entire candidate. Compile placement and the union of enabled dependencies. Build a trial frame and commit settings, plan and ownership together. Today `prompt_k.sh:422–432,670–690` publishes settings before recompiling. Extend atomicity through the first render.
-1. **Before a command line.** Capture the previous exit status before other work. Read each requested provider once. Format, filter, measure, fit, recompute adjacency, encode, then assign `PS1` once. Return the incoming status. Keep raw text separate from internal instructions even when it contains colons or equals signs.
-1. **Change or resize.** A settings change rebuilds the plan. A width change recomputes fit even if it stays above the old threshold. A change to color capability re-resolves styling. No preset parsing on a normal redraw. Preview shares the pipeline but never publishes its trial plan or sensor state.
-1. **Release.** Disable removes only the engine hook. Teardown also releases session ownership, cached readings and the CLI. Preserve other functions, traps, shell options, file descriptors, working directory, umask and arguments. Never install a global `DEBUG` or resize trap.
-
-**Status contract.** In `prompt_k.sh:454–478,520–531` the hook currently runs last and captures whatever status it receives. For a scalar command, place the status-preserving hook before the intact peer string. Preserve the peer string verbatim on release. For arrays, preserve peer order and support sparse arrays. Recheck in the actual Bash prompt loop, including a peer that changes context. Running first can observe context before a peer refreshes it. If that affects correctness, resolve capture and late rendering separately at M0. Never parse arbitrary shell syntax or discard another owner's hook.
-
-## Preset contract
-
-### Vocabulary and identity
-
-| Component | Responsibility | Cardinality and rule |
+| Unit | Owns | Failure boundary |
 | --- | --- | --- |
-| Preset | Named snapshot of layout, visual defaults and display options | One active selection. A saved copy is independent of later edits to its source. |
-| Line | Ordered row with a prefix, optional upper suffix and column fill | `singleline`, `twoline` or `threeline`. The last row is always editable. |
-| Column | Ordered list anchored to a screen edge | Left on every row, optional right on upper rows. List order is visual left to right on both sides. Empty lists are legal. |
-| Block | Display one registered kind of information | Zero or one placement per ID across the preset. Move the ID instead of copying its definition. |
-| Delimiters | Enclose the content of one block | Independent opening and closing text such as `[[` and `]]`. They follow the block. |
-| Block connector | Separate two currently visible neighbors | A column default with an optional outgoing override on the left neighbor. An override applies only if its original successor remains adjacent. No trailing connector. |
-| Line connector | Relate adjacent rows visually | A row prefix such as `┌──`, `├──`, `│` or `└──`. No cursor motion. |
-| Column connector | Use the remaining width between the two sides | Spaces or a repeating character on the same upper row. Independent of block connectors. |
-| Prompt mark | Identify the start of command input | Exactly once after the final left list, followed by one ordinary space. It has its own style and root policy. |
+| `presets/*.conf` | Built-in declarative preset data files (`0600`, read-only at runtime) | Trust-checked and parsed identically to user presets; malformed built-in fails activation cleanly. |
+| `prompt_k.sh` | Mode detection, trust checks, strict `KEY=value` parser, atomic config/preset commits, hook lifecycle, and atomic `save` | Rejects malformed candidate before mutating active state; keeps last valid revision on reload error. |
+| `lib/bash/prompt_k_cli.sh` | Interactive session CLI (`status`, `on`, `off`, `enable`, `disable`, `preset`, `presets`, `lines`, `theme`, `reload`, `preview`, `save`, `doctor`, `help`) | Never calls `exit`; returns `0` success, `1` operational error, `2` usage/validation error; diagnostics on stderr. |
+| `lib/bash/pk_composed.sh` | Effective preset resolution, compiled plan reference, isolated preview runner, and frame builder | Publishes complete frames only; preview runs against disposable buffers without advancing live CPU counters. |
+| `lib/bash/pk_layout.sh` | Topology validation, registry ID uniqueness, `userhost` exclusivity, sensor deduplication, cell fitting, and overflow shedding | Rejects invalid topology at compile time; width shedding mutates only the current frame. |
+| `lib/bash/pk_context.sh` | Demand-driven pure-Bash sensors (`user`, `host`, `cwd`, `readonly`, `exit_status`, `jobs`, `venv`, `ssh`, `chroot`, `container`, `time`, `cpu`, `memory`, `battery`) plus bounded Git probe | Failed optional provider emits absence; zero terminal formatting or escaping here. |
+| `lib/bash/pk_segments.sh` | Closed 16-ID registry, data-to-text formatters, two-pass `promptvars`/C1 sanitizer, and native marker selection | Empty or inapplicable sensor emits no visible block. |
+| `lib/bash/pk_render.sh` | Color-depth probe, semantic/ANSI/hex palette resolver, native Unicode-to-ASCII downgrade, neighbor-aware joins/surface transitions, and `PS1`/ANSI encoder | Drops unsupported colors or glyphs safely; guarantees Readline `\[...\]` balance and readable fallback. |
 
-Use one closed registry. The ID selects a known formatter and its required data. The occurrence in a list gives its position. This leaves a single meaning for `disable time`. A custom name identifies a preset, never a function to execute. Additional instances of one ID are outside the minimum design.
+**Per-prompt execution and lifecycle invariants:**
 
-| IDs | Visibility or data rule |
+1. **Atomic activation and reload:** Verify trust, parse preset + config layers, validate all keys/lengths/charsets/topology, compile the deduplicated sensor plan, and build a trial frame before committing settings, revision counter, and hook ownership together (fixing baseline `prompt_k.sh:422-432,670-690`, which committed config before recompilation).
+1. **Prompt redraw (`_prompt_k_precmd`):** Capture `$?` first; recompile only if revision, `COLUMNS`, locale UTF-8 status, or `NO_COLOR`/`TERM`/`COLORTERM` changed; collect each required sensor once; format visible blocks; measure cells and shed on overflow; recompute visible neighbors and surface transitions; encode once; assign `PS1`; return exact original `$?`. Zero config I/O and zero subprocesses outside Git.
+1. **Scalar and array `PROMPT_COMMAND` status contract (M0 gate):** Baseline `prompt_k.sh:454-531` appends `_prompt_k_precmd` last, allowing an earlier scalar peer hook to clobber `$?` before capture. At M0, validate real-PTY behavior across scalar, dense-array, and sparse-array `PROMPT_COMMAND` with context-mutating peers (such as `direnv` and `zoxide`). Capture `$?` in a tiny leading capture hook (`_prompt_k_capture_rc`) while keeping `_prompt_k_precmd` after peers that refresh `PWD`/`VIRTUAL_ENV`, OR place a single hook first if peers are purely passive—selecting and proving the exact two-hook vs. single-hook mechanism at M0 without parsing arbitrary user shell commands or mutating peer strings on detach.
+1. **Clean release:** `off` detaches strictly `prompt-k` hook entry(ies) and restores saved `PS1`. Teardown additionally clears cached CPU/battery state and unsets `prompt_k`. Never modify user traps, shell options, `PWD`, `umask`, or positional parameters.
+
+### Prompt anatomy
+
+Every logical row composes strictly from left to right using explicit, non-overlapping slots. On upper rows (`1` to `height - 1`), `LINE_n_SUFFIX` anchors strictly at the far right end of the row (after `RIGHT_GROUP` when right blocks are visible, or after `LEFT_GROUP` when only left blocks are visible, and suppressed when the row has zero visible blocks unless explicitly preserved—see `Q04`). On the final (input) row, `LINE_n_RIGHT*`, `LINE_n_FILL*`, and `LINE_n_SUFFIX` are prohibited so Readline owns the rest of the terminal line.
+
+**Full three-row anatomy (`threeline`, native Unicode line-art):**
+
+```text
+Row 1 (System telemetry, left column with column/group delimiters):
+┌── [ 22:14 │ CPU 12% │ MEM 34% │ BAT 87% ]
+│   │  │    │   │     │   │     │   │     │
+│   │  │    │   │     │   │     │   │     └─ LINE_1_LEFT_CLOSE (" ]")
+│   │  │    │   │     │   │     │   └─────── Block: battery
+│   │  │    │   │     │   │     └─────────── LINE_1_LEFT_JOIN (" │ ")
+│   │  │    │   │     │   └───────────────── Block: memory
+│   │  │    │   │     └───────────────────── LINE_1_LEFT_JOIN (" │ ")
+│   │  │    │   └─────────────────────────── Block: cpu
+│   │  │    └─────────────────────────────── LINE_1_LEFT_JOIN (" │ ")
+│   │  └──────────────────────────────────── Block: time
+│   └─────────────────────────────────────── LINE_1_LEFT_OPEN ("[ ")
+└─────────────────────────────────────────── LINE_1_PREFIX ("┌── ")
+
+Row 2 (Context left + repeating column fill + right column + optional suffix):
+├── dev@box  ~/projects/webapp  » main ────────────────────────── [err:1]──┤
+│   │  ││  │         │        │   │             │                 │  │  │  │
+│   │  ││  │         │        │   │             │                 │  │  │  └─ LINE_2_SUFFIX ("──┤", optional)
+│   │  ││  │         │        │   │             │                 │  │  └──── LINE_2_RIGHT_CLOSE ("]")
+│   │  ││  │         │        │   │             │                 │  └─────── Block: exit_status
+│   │  ││  │         │        │   │             │                 └────────── LINE_2_RIGHT_OPEN ("[")
+│   │  ││  │         │        │   │             └──────────────────────────── LINE_2_FILL ("─", padded)
+│   │  ││  │         │        │   └────────────────────────────────────────── Block: git
+│   │  ││  │         │        └────────────────────────────────────────────── LINE_2_LEFT_JOIN ("  ")
+│   │  ││  │         └─────────────────────────────────────────────────────── Block: cwd
+│   │  ││  └───────────────────────────────────────────────────────────────── LINE_2_LEFT_JOIN ("  ")
+│   │  │└──────────────────────────────────────────────────────────────────── Block: host
+│   │  └───────────────────────────────────────────────────────────────────── BLOCK_USER_AFTER ("@")
+│   └──────────────────────────────────────────────────────────────────────── Block: user
+└──────────────────────────────────────────────────────────────────────────── LINE_2_PREFIX ("├── ")
+
+Row 3 (Dedicated input row, final left column + prompt mark + mandatory space):
+└── ❯ _
+│   │ └─ Mandatory single ordinary space + Readline editing cursor
+│   └─── MARK ("❯", styled via MARK_FG / MARK_BG; root override MARK_ROOT)
+└─────── LINE_3_PREFIX ("└── ")
+```
+
+**Single-block interior micro-anatomy and neighbor join:**
+
+```text
+  [  ·  »   main  ·  ]  ─╼➤  (  ·  ~/app  ·  )
+  │  │  │    │    │  │   │   │  │    │    │  │
+  │  │  │    │    │  │   │   │  │    │    │  └─ BLOCK_CWD_CLOSE (")")
+  │  │  │    │    │  │   │   │  │    │    └──── BLOCK_CWD_PAD (right)
+  │  │  │    │    │  │   │   │  │    └───────── Formatted value ("~/app")
+  │  │  │    │    │  │   │   │  └────────────── BLOCK_CWD_PAD (left)
+  │  │  │    │    │  │   │   └───────────────── BLOCK_CWD_OPEN ("(")
+  │  │  │    │    │  │   └───────────────────── Connector: BLOCK_GIT_AFTER or LINE_n_LEFT_JOIN
+  │  │  │    │    │  └───────────────────────── BLOCK_GIT_CLOSE ("]")
+  │  │  │    │    └──────────────────────────── BLOCK_GIT_PAD (right)
+  │  │  │    └───────────────────────────────── Formatted value ("main")
+  │  │  └────────────────────────────────────── BLOCK_GIT_MARKER ("» ", optional native symbol)
+  │  └───────────────────────────────────────── BLOCK_GIT_PAD (left)
+  └──────────────────────────────────────────── BLOCK_GIT_OPEN ("[")
+```
+
+**Upper-row suffix rule (two-column vs. left-only framed row):**
+
+```text
+Two columns:   [LINE_n_PREFIX][LEFT_GROUP][FILL][RIGHT_GROUP][LINE_n_SUFFIX]
+Left only:     [LINE_n_PREFIX][LEFT_GROUP][LINE_n_SUFFIX]     e.g. +--[user@host]--[~/app]--+
+Right only:    [LINE_n_PREFIX][LEADING_SPACES][RIGHT_GROUP][LINE_n_SUFFIX]
+```
+
+### Component model and style inheritance
+
+```mermaid
+classDiagram
+    class Preset {
+        +string name
+        +enum lines
+        +enum symbol_mode
+        +string theme
+        +string mark
+        +string mark_root
+        +string path_style
+        +int path_max_len
+        +string block_default_open
+        +string block_default_close
+        +int block_default_pad
+    }
+    class Line {
+        +int index
+        +string prefix
+        +string suffix
+        +char fill
+        +int fill_pad
+        +color fg
+        +color bg
+    }
+    class Column {
+        +enum side
+        +string group_open
+        +string group_close
+        +string join
+        +enum join_style
+        +string thin_join
+        +string cap
+        +color join_fg
+        +color join_bg
+    }
+    class Block {
+        +string id
+        +bool enabled
+        +string open
+        +string close
+        +int pad
+        +string marker
+        +string after
+        +color fg
+        +color bg
+        +color delim_fg
+        +color marker_fg
+    }
+    Preset "1" *-- "1..3" Line : contains
+    Line "1" *-- "1..2" Column : anchors
+    Column "1" *-- "0..n" Block : orders
+```
+
+**Structural invariants:**
+
+1. **Line cardinality:** `singleline` declares `1` line (`1`); `twoline` declares `2` (`1..2`); `threeline` declares `3` (`1..3`). Keys referencing rows above the declared height are rejected.
+1. **Column cardinality:** Every row has a `LEFT` column (`LINE_n_LEFT`, possibly empty). Only upper rows (`n < height`) may declare `LINE_n_RIGHT*`, `LINE_n_FILL*`, or `LINE_n_SUFFIX`.
+1. **Block placement uniqueness:** Each of the `16` closed registry IDs may appear at most once (`0..1`) across the entire preset. Duplicate IDs fail validation.
+1. **Identity mutual exclusion:** A preset MUST NOT place `userhost` together with `user` or `host` (whether enabled or disabled). Use either `userhost` as a single block or `user` and `host` as two separately styled blocks.
+1. **Prompt mark invariant:** Exactly one `prompt_mark` renders after the final row's left column, followed by one ordinary space. Empty block lists never suppress the prompt mark.
+
+**Attribute inheritance cascade (highest to lowest priority):**
+
+| Visual attribute | Priority 1 (Specific) | Priority 2 (Column) | Priority 3 (Line) | Priority 4 (Preset) | Priority 5 (Engine default) |
+| --- | --- | --- | --- | --- | --- |
+| Block text foreground | `BLOCK_<ID>_FG` | — | — | `THEME` semantic slot for `<ID>` | Built-in `mono` semantic slot |
+| Block background | `BLOCK_<ID>_BG` | — | — | `BLOCK_DEFAULT_BG` | `default` (terminal bg) |
+| Block delimiter fg | `BLOCK_<ID>_DELIM_FG` | — | — | Resolved `BLOCK_<ID>_FG` | Resolved block fg |
+| Block delimiter bg | Resolved `BLOCK_<ID>_BG` | — | — | — | Resolved block bg |
+| Block marker fg | `BLOCK_<ID>_MARKER_FG` | — | — | Resolved `BLOCK_<ID>_FG` | Resolved block fg |
+| Block delimiters (`OPEN`/`CLOSE`) | `BLOCK_<ID>_OPEN`/`CLOSE` | — | — | `BLOCK_DEFAULT_OPEN`/`CLOSE` | Empty `""` |
+| Block padding (`PAD`) | `BLOCK_<ID>_PAD` | — | — | `BLOCK_DEFAULT_PAD` | `0` |
+| Block connector | `BLOCK_<ID>_AFTER` (iff authored successor remains adjacent) | `LINE_n_<SIDE>_JOIN` | — | — | Single space `" "` |
+| Group delimiters fg/bg | `LINE_n_<SIDE>_GROUP_FG`/`BG` | — | `LINE_n_FG`/`BG` | `MUTED` on `default` | `MUTED` on `default` |
+| Connector / join fg/bg | `LINE_n_<SIDE>_JOIN_FG`/`BG` (or surface neighbor bgs in `surface` mode) | — | `LINE_n_FG`/`BG` | `MUTED` on `default` | `MUTED` on `default` |
+| Line prefix / suffix fg/bg | `LINE_n_PREFIX_FG`/`BG`, `LINE_n_SUFFIX_FG`/`BG` | — | `LINE_n_FG`/`BG` | `MUTED` on `default` | `MUTED` on `default` |
+| Column fill fg/bg | `LINE_n_FILL_FG`/`BG` | — | `LINE_n_FG`/`BG` | `MUTED` on `default` | `MUTED` on `default` |
+
+### Closed block registry
+
+Every placeable block references one of the `16` closed registry IDs below. IDs select the data provider, formatter, visibility predicate, default semantic slot, native marker, and overflow shedding tier (Tier `1`: critical status; Tier `2`: core navigation/identity; Tier `3`: secondary environment and system telemetry).
+
+| Block ID | Data provider and shared deps | Formatter and visibility rule | Default slot | Default native marker (`ascii` / `unicode`) | Default delimiters (`default` preset) | Shed tier |
+| --- | --- | --- | --- | --- | --- | --- |
+| `user` | Pure Bash `\u`, `EUID`; optional `ssh` if `OPT_USERHOST_SSH_ONLY=true` | Username; hidden when `OPT_USERHOST_SSH_ONLY=true` and neither SSH nor root | `PRIMARY` (`ERROR` if root) | `""` / `""` | `""` / `""` | 2 |
+| `host` | Pure Bash `\h`, `EUID`; optional `ssh` if `OPT_USERHOST_SSH_ONLY=true` | Short hostname; same SSH/root visibility rule as `user` | `SECONDARY` | `""` / `""` | `""` / `""` | 2 |
+| `userhost` | Shares `user`, `host`, `is_root`, optional `ssh` | `user@host` (or `user` alone if host empty); mutually exclusive with `user`/`host` | `PRIMARY` (`ERROR` if root) | `""` / `""` | `""` / `""` | 2 |
+| `cwd` | Pure Bash `PWD`, `HOME` | Formatted per `PATH_STYLE` (`full`, `short`, `basename`) and `PATH_MAX_LEN` | `ACCENT` | `""` / `""` | `""` / `""` | 1 (compacts first) |
+| `readonly` | Pure Bash `[[ ! -w "$PWD" ]]` | Visible only when current directory is non-writable (`ro`) | `WARN` | `""` / `""` | `[` / `]` | 2 |
+| `git` | Pure Bash `.git` walk + single bounded `git --no-optional-locks` probe | Branch or `@shortoid` inside repos; appends dirty (`*`/`?`) and `+A`/`-B` per `OPT_GIT_*` | `SUCCESS` (`WARN` if dirty) | `"git:"` / `"» "` | `[` / `]` | 2 |
+| `exit_status` | Captured foreground `$?` | Visible when `$? > 0` (`err:N`; optional success display tracked in `Q05`) | `ERROR` | `"err:"` / `"✗ "` | `[` / `]` | 1 (retained) |
+| `jobs` | Pure Bash `\j` | Visible only when background job count `> 0` (`jobs:N`) | `CONTEXT` | `"jobs:"` / `"• "` | `[` / `]` | 3 |
+| `venv` | `VIRTUAL_ENV`, `CONDA_DEFAULT_ENV`, `PYENV_VERSION` | Visible only when an active environment name is nonempty | `SECONDARY` | `""` / `""` | `(` / `)` | 3 |
+| `ssh` | `SSH_CONNECTION`, `SSH_TTY` | Visible only inside an SSH session (`ssh`) | `WARN` | `""` / `""` | `[` / `]` | 3 |
+| `chroot` | `debian_chroot` | Visible only when `debian_chroot` is nonempty | `CONTEXT` | `""` / `""` | `(` / `)` | 3 |
+| `container` | `container` env, `/.dockerenv`, `/run/.containerenv` | Visible only inside a detected container (`ctr` or `ctr:<name>`) | `CONTEXT` | `""` / `""` | `[` / `]` | 3 |
+| `time` | Pure Bash `printf '%(%H:%M:%S)T' -1` (or `%(%H:%M)T` per `TIME_FORMAT`) | Local clock snapshot at prompt render time | `MUTED` | `""` / `""` | `[` / `]` | 3 |
+| `cpu` | Pure Bash `/proc/stat` aggregate `cpu` delta | Whole `%` busy since prior prompt; absent on first sample or invalid delta | `CONTEXT` | `"CPU "` / `"CPU "` | `[` / `]` | 3 |
+| `memory` | Pure Bash `/proc/meminfo` (`MemTotal`, `MemAvailable`) | Whole `%` used; absent on unreadable/invalid totals; preserves genuine `0%` | `CONTEXT` | `"MEM "` / `"MEM "` | `[` / `]` | 3 |
+| `battery` | Pure Bash `/sys/class/power_supply/*` (`type=Battery`, non-`Device`, present) | Whole `%` (multi-battery `N%/M%` in sorted device order); absent when no system battery exists | `SUCCESS` (`WARN` `<= 20%`, `ERROR` `<= 10%`) | `"BAT "` / `"BAT "` | `[` / `]` | 3 |
+
+**Non-placeable controls (separate namespace):** Behavioral switches cannot appear in `LINE_n_LEFT` or `LINE_n_RIGHT`. They use dedicated prefixes (`OPT_*` and top-level global controls) so block keys (`BLOCK_<ID>_*`) and behavioral modifiers never collide: `OPT_USERHOST_SSH_ONLY`, `OPT_GIT_DIRTY`, `OPT_GIT_AHEAD_BEHIND`, `OPT_ROOT_MARK`, `TIME_FORMAT`, `COLOR`, `ADAPTIVE_WIDTH`, `NARROW_THRESHOLD`, `PATH_STYLE`, `PATH_MAX_LEN`, `SYMBOL_MODE`, and `THEME`. Shared sensors stay active whenever any enabled consumer needs them (for instance, hiding the `ssh` block still reads SSH detection when `OPT_USERHOST_SSH_ONLY=true`).
+
+### Configuration schema, key catalog, and storage lifecycle
+
+**Unified declarative storage (native presets as data):**
+
+- **Built-in presets:** Shipped as read-only declarative files in `<bundle-root>/presets/<name>.conf` (directory mode `0700`, files mode `0600`). Verified by the same trust verifier (`safe_source_check` under `bashrc.d`, which falls back cleanly to `stat` without modifying `bashrc.d`, or the built-in verifier in standalone mode) and parsed by the exact same closed parser as user presets.
+- **User presets:** Stored in `$XDG_CONFIG_HOME/prompt-k/presets/<name>.conf` (`0700` dir, `0600` file; unset, empty, or relative `XDG_CONFIG_HOME` resolves to `$HOME/.config` when `$HOME` is absolute). Both standalone and integrated modes may select a user preset by name.
+- **Session/host configuration:** `<bundle-root>/prompt.conf` (both modes) and `$XDG_CONFIG_HOME/prompt-k/prompt.conf` (standalone mode only, skipped in integrated mode). Keep `prompt.conf` sparse so global defaults do not shadow preset choices.
+- **Resolution precedence (lowest to highest):** Engine defaults -> Selected preset file (`presets/<name>.conf`) -> Bundle `prompt.conf` -> Standalone XDG `prompt.conf` -> Active session edits.
+
+**Grammar and security parsing rules:** Read strictly as UTF-8 with LF line endings via pure Bash `read -r` (zero `source`, zero `eval`). Split on the first `=`, treat everything after `=` as literal data (no quote stripping, no inline comments), ignore blank lines and whole-line `#` comments. Fail closed before mutating active state on NUL bytes, UTF-8 BOM, CR bytes, invalid UTF-8, disallowed control/C1 bytes, unknown keys, duplicate keys, scope mismatches (`LINE_*`/`BLOCK_*` in `prompt.conf` or `PRESET`/`ENABLED` in a preset file), out-of-range lengths, or invalid values. `LINES` is a configuration key name only; never overwrite Bash's shell `LINES` or `COLUMNS` variables.
+
+**Complete key catalog with bounds and allowed character classes:**
+
+Character-class shorthand below: **Safe-Chrome** = printable ASCII (`U+0020`–`U+007E`) plus the finite verified 1-cell native OS Unicode allowlist defined in [Native OS symbol art, width policy, and color craft](#native-os-symbol-art-width-policy-and-color-craft); zero C0/C1 controls, zero TAB/CR/LF/NUL, zero ANSI escapes, zero PUA, zero emoji, zero combining marks, zero wide characters. **Color** = semantic slot (`PRIMARY`, `SECONDARY`, `ACCENT`, `MUTED`, `CONTEXT`, `ERROR`, `SUCCESS`, `WARN`), `default`, `ansi:<0..255>`, or `#RRGGBB` (case-insensitive 6 hex digits). **Name** = `^[a-z0-9][a-z0-9_]*$`.
+
+| Key or key family | File scope | Type and allowed values | Default | Max length (cells / bytes) | Allowed charset |
+| --- | --- | --- | --- | --- | --- |
+| `ENABLED` | `prompt.conf` | Boolean (`true` \| `false`) | `true` | `5` chars / `5` B | ASCII letters |
+| `PRESET` | `prompt.conf` | Preset identifier (`Name`) | `default` | `64` chars / `64` B | `^[a-z0-9][a-z0-9_]*$` |
+| `LINES` | Preset (required); `prompt.conf` (optional override) | Enum (`singleline` \| `twoline` \| `threeline`) | Preset's own value | `10` chars / `10` B | ASCII lowercase |
+| `SYMBOL_MODE` | Both | Enum (`ascii` \| `unicode` \| `auto`) | `auto` (Unicode on UTF-8 TTY, else ASCII) | `7` chars / `7` B | ASCII lowercase |
+| `THEME` | Both | `auto` \| `none` \| `0` \| `Name` | `auto` | `64` chars / `64` B | `^[a-z0-9][a-z0-9_]*$` |
+| `COLOR` | `prompt.conf` | Boolean (`true` \| `false`) | `true` | `5` chars / `5` B | ASCII letters |
+| `ADAPTIVE_WIDTH` | `prompt.conf` | Boolean (`true` \| `false`) | `true` | `5` chars / `5` B | ASCII letters |
+| `NARROW_THRESHOLD` | `prompt.conf` | Integer `40`..`200` | `60` | `3` chars / `3` B | ASCII digits |
+| `PATH_STYLE` | Both | Enum (`full` \| `short` \| `basename`) | `short` | `8` chars / `8` B | ASCII lowercase |
+| `PATH_MAX_LEN` | Both | Integer `12`..`120` | `36` | `3` chars / `3` B | ASCII digits |
+| `TIME_FORMAT` | Both | Enum (`hms` (`HH:MM:SS`) \| `hm` (`HH:MM`)) | `hms` | `3` chars / `3` B | ASCII lowercase |
+| `OPT_USERHOST_SSH_ONLY`, `OPT_GIT_DIRTY`, `OPT_GIT_AHEAD_BEHIND`, `OPT_ROOT_MARK` | Both | Boolean (`true` \| `false`) | `false`, `true`, `true`, `true` | `5` chars / `5` B | ASCII letters |
+| `LINE_n_LEFT`, `LINE_n_RIGHT` | Preset (`RIGHT` upper rows only) | Comma-separated unique registry IDs (zero spaces) or empty | Empty `""` | `<= 16` IDs / `256` B | `a-z`, `_`, `,` |
+| `LINE_n_PREFIX`, `LINE_n_SUFFIX` | Preset (`SUFFIX` upper rows only) | Literal string | Empty `""` | `0..12` cells / `<= 36` B | Safe-Chrome |
+| `LINE_n_FILL` | Preset (upper rows only) | Single literal cell | Space `" "` | Exactly `1` cell / `<= 4` B | Safe-Chrome (1 cell) |
+| `LINE_n_FILL_PAD` | Preset (upper rows only) | Integer `0` \| `1` | `1` (non-space fill), `0` (space) | `1` char / `1` B | `0` or `1` |
+| `LINE_n_LEFT_OPEN`, `LINE_n_LEFT_CLOSE`, `LINE_n_RIGHT_OPEN`, `LINE_n_RIGHT_CLOSE` | Preset (`RIGHT` upper rows only) | Column/group delimiters | Empty `""` | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `LINE_n_LEFT_JOIN`, `LINE_n_RIGHT_JOIN` | Preset (`RIGHT` upper rows only) | Literal block connector | Single space `" "` | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `LINE_n_LEFT_JOIN_STYLE`, `LINE_n_RIGHT_JOIN_STYLE` | Preset (`RIGHT` upper rows only) | Enum (`literal` \| `surface`) | `literal` | `7` chars / `7` B | ASCII lowercase |
+| `LINE_n_LEFT_THIN_JOIN`, `LINE_n_RIGHT_THIN_JOIN` | Preset (`RIGHT` upper rows only) | Same-background surface divider | `│` (Unicode) / `\|` (ASCII) | `0..4` cells / `<= 12` B | Safe-Chrome |
+| `LINE_n_LEFT_CAP`, `LINE_n_RIGHT_CAP` | Preset (`RIGHT` upper rows only) | Optional outer cap in `surface` mode | Empty `""` | `0..4` cells / `<= 12` B | Safe-Chrome |
+| `LINE_n_FG`, `LINE_n_BG`, `LINE_n_PREFIX_FG`/`BG`, `LINE_n_SUFFIX_FG`/`BG`, `LINE_n_FILL_FG`/`BG`, `LINE_n_LEFT_GROUP_FG`/`BG`, `LINE_n_RIGHT_GROUP_FG`/`BG`, `LINE_n_LEFT_JOIN_FG`/`BG`, `LINE_n_RIGHT_JOIN_FG`/`BG` | Preset | Color token | `MUTED` / `default` (or inherit `LINE_n_*`) | `<= 10` chars / `10` B | Color |
+| `BLOCK_DEFAULT_OPEN`, `BLOCK_DEFAULT_CLOSE` | Preset | Preset-wide default block delimiters | Empty `""` | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `BLOCK_DEFAULT_PAD` | Preset | Integer `0` \| `1` \| `2` | `0` | `1` char / `1` B | `0`..`2` |
+| `BLOCK_DEFAULT_BG` | Preset | Color token | `default` | `<= 10` chars / `10` B | Color |
+| `BLOCK_<ID>_ENABLED` | Both | Boolean (`true` \| `false`) | `true` for placed IDs | `5` chars / `5` B | ASCII letters |
+| `BLOCK_<ID>_OPEN`, `BLOCK_<ID>_CLOSE` | Preset | Per-block opening/closing delimiter | Inherits `BLOCK_DEFAULT_*` | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `BLOCK_<ID>_PAD` | Preset | Integer `0` \| `1` \| `2` | Inherits `BLOCK_DEFAULT_PAD` | `1` char / `1` B | `0`..`2` |
+| `BLOCK_<ID>_MARKER` | Preset | Optional native OS prefix label/symbol | Registry default (empty suppresses) | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `BLOCK_<ID>_AFTER` | Preset | Outgoing connector override to authored successor | Omitted (uses column join); empty `""` touches next block | `0..8` cells / `<= 24` B | Safe-Chrome |
+| `BLOCK_<ID>_FG`, `BLOCK_<ID>_BG`, `BLOCK_<ID>_DELIM_FG`, `BLOCK_<ID>_MARKER_FG` | Preset | Color token | Registry slot / `default` / inherit fg | `<= 10` chars / `10` B | Color |
+| `MARK`, `MARK_ROOT` | Preset | Nonempty literal prompt symbol | `$` / `#` | `1..8` cells / `<= 24` B | Safe-Chrome (nonempty) |
+| `MARK_FG`, `MARK_BG`, `MARK_ROOT_FG`, `MARK_ROOT_BG` | Preset | Color token | `PRIMARY`/`default`; `ERROR`/`default` | `<= 10` chars / `10` B | Color |
+
+In key names, `n` is a single decimal digit (`1`..`3`) and `<ID>` is the exact uppercase registry identifier (for example `EXIT_STATUS`, `USERHOST`, `CWD`). Reject partial or unrecognized prefixes fail-closed.
+
+**Explicit persistence and update lifecycle (`save`):**
+
+1. `prompt_k save <name>` serializes the effective configured preset (prior to width shedding, environmental suppression, or live sensor readings) to `$XDG_CONFIG_HOME/prompt-k/presets/<name>.conf`. It preserves hidden placements, theme/symbol references, and explicit session edits. It NEVER writes `PS1`, `PWD`, username, hostname, environment variables, hook text, or expanded host palette codes.
+1. Built-in preset names (`default`, `minimal`, `compact`, `stacked`, `framed`, `ops`, `blocks`, `system`) are permanently reserved and cannot be saved over.
+1. Without `--force`, `prompt_k save <name>` writes to a unique `0600` temp file inside the destination `0700` directory, round-trip validates it with the parser, and publishes via non-clobbering link/rename (`noclobber`/atomic create); an existing target fails cleanly without modification.
+1. With `--force` (`prompt_k save --force <name>`), updating an existing **user-owned regular non-symlink** preset is allowed: validate ownership and non-symlink status, write and round-trip parse the new `0600` temp file in the same directory, then atomically `mv -f` over the target so an interrupted write or invalid draft never corrupts the previous preset. Clean up strictly the writer's temp file on exit or failure.
+1. Saving never activates `<name>` automatically. Persist selection explicitly by setting `PRESET=<name>` in `prompt.conf`.
+
+**Session CLI contract (`prompt_k`):**
+
+| Subcommand | Behavior |
 | --- | --- |
-| `user`, `host`, `userhost` | Project one identity reading. `userhost` joins the available parts with `@` only when both exist. Place `user` and `host` separately for two colors. Preserve the SSH/root visibility restriction for all identity variants when selected. |
-| `cwd`, `readonly` | Respect path style and maximum length. Show the read-only indicator only when applicable. |
-| `git` | Branch or detached reference when present. Dirty and upstream details modify this block. |
-| `exit_status`, `jobs` | Show nonzero exit status and a positive job count. Keep a textual error code. |
-| `venv`, `ssh`, `chroot`, `container` | Show only the detected environment. |
-| `time`, `cpu`, `memory`, `battery` | Prompt-time clock and available system readings. |
+| `status` | Prints active state, mode, hook status, preset name and source (`builtin` vs `user`), configured vs effective `LINES`, `SYMBOL_MODE` (and active fallback reason), theme/color depth, and per-block state (`visible`, `hidden-empty`, `disabled`, `width-shed`, `unplaced`). |
+| `presets` | Lists all built-in and trusted user presets with source (`builtin` \| `user`), declared `LINES`, and active marker. |
+| `preset <name>` | Loads `<name>`, clears prior per-preset session overrides, recompiles atomically, and updates `PS1`. |
+| `lines <height>` | Projects the current session layout to `singleline`, `twoline`, or `threeline` in memory (never mutates files on disk). |
+| `enable` / `disable <id\|opt>` | Toggles a placed block (`BLOCK_<ID>_ENABLED`) or behavioral option (`color`, `adaptive_width`, `git_dirty`, `git_ahead_behind`, `userhost_ssh_only`, `root_mark`) in place. Enabling an unplaced block ID returns status `2` with a placement diagnostic. |
+| `theme <name>` | Selects `auto`, `none`, `0`, standalone palette, or integrated host palette without calling `theme_apply` during preview/redraw. |
+| `save [--force] <name>` | Explicitly persists or atomically updates a user-owned preset file. |
+| `preview [name]` | Renders the current configuration or candidate preset to stdout in unwrapped ANSI (or plain text under `NO_COLOR`/`dumb`) with zero mutation of `PS1`, active plan, or live CPU counters. |
+| `reload` | Clears session overrides, re-verifies trust, and atomically reloads active preset and `prompt.conf` (keeps prior valid state on error). |
+| `on` / `off` / `doctor` / `help` | Master activation, clean hook/PS1 restoration, trust/environment/fallback/timing diagnostics, and registry-derived CLI help. |
 
-Keep `userhost_ssh_only`, `git_dirty`, `git_ahead_behind`, `root_mark`, `color` and `adaptive_width` as controls. They cannot occupy a block position. The internal `prompt_mark` represents the required final symbol. Shared dependencies survive while any enabled consumer needs them. Hiding `ssh` may still leave an SSH check for identity filtering.
+**Deterministic height projection (`prompt_k lines <height>`):** When the requested height matches the active preset's declared `LINES`, keep every authored position and decoration untouched. When heights differ, flatten placed IDs in deterministic top-to-bottom, left-then-right order (retaining disabled IDs):
 
-### Storage and lifecycle
+- Target `singleline`: place all IDs into `LINE_1_LEFT` before `MARK`; clear upper-row prefixes, suffixes, fill, and right columns.
+- Target `twoline`: place all IDs into `LINE_1_LEFT`; leave `LINE_2_LEFT` empty for `MARK`.
+- Target `threeline`: partition stably into telemetry IDs (`time`, `cpu`, `memory`, `battery`) in `LINE_1_LEFT` and remaining context IDs in `LINE_2_LEFT`; leave `LINE_3_LEFT` empty for `MARK`.
 
-Keep native definitions in `pk_composed.sh`. Use the existing literal `KEY=value` grammar. Keep the installation's `prompt.conf` and the standalone override at `$XDG_CONFIG_HOME/prompt-k/prompt.conf`. An unset, empty or relative XDG base resolves to `$HOME/.config` with a valid absolute home. Both modes may explicitly select a user preset in `$XDG_CONFIG_HOME/prompt-k/presets/<name>.conf`. Integrated mode still skips the standalone override. This shared data directory avoids writing into the bundle or depending on a host installation.
+For example, projecting `default` (`exit_status,time,container,chroot,ssh,userhost,cwd,readonly,git,venv,jobs`) with `prompt_k lines threeline` yields `LINE_1_LEFT=time`, `LINE_2_LEFT=exit_status,container,chroot,ssh,userhost,cwd,readonly,git,venv,jobs`, and `LINE_3_LEFT=` while retaining each block's style and reporting the projection in `status`. Re-selecting the original preset restores its authored layout verbatim.
 
-1. Resolve the name from defaults, bundle selection, standalone selection when applicable and explicit session selection, in that order. Choose exactly one built-in or one named file. A missing explicit choice is an error.
-1. Resolve values from engine defaults, the selected preset, explicit bundle settings, standalone settings when applicable and session edits, lowest priority first. Keep `prompt.conf` sparse. Copying all the old feature defaults into it would mask deliberate preset choices.
-1. Selecting a different preset clears prior per-preset session edits. `reload` clears session changes only upon success. Global on/off state and terminal restrictions remain outside saved display data. `preview name` evaluates that candidate against the same applicable settings without committing it.
-1. `prompt_k save <name>` creates one independent copy of the effective configured preset before width reductions, environmental suppression or live readings. Preserve hidden placements, theme references, map selection and explicit edits. A copy freezes positions and visual choices. Referenced palettes and maps still resolve by name. Never serialize `PS1`, collected values, the working directory, environment, machine identity, hook text or host palette contents. A saved name selects nothing automatically.
+### Universal customization of delimiters and connectors
 
-Use the existing lowercase name convention `^[a-z0-9][a-z0-9_]*$`, maximum 64 characters. Reserve built-in names. Accept no path components, imports, includes or parent references. Check ownership, containment, real directories and regular files. Create private directories at `0700` and files at `0600`. Write only on save, to a unique private file in the destination directory. Validate a round trip, then publish atomically with no replacement, even if two shells race. Clean up only the writer's own temporary file. Existing names fail without modification. Edit a saved file directly or save under a new name.
+Every structural boundary and join in `prompt-k` is declarative data that an operator can change per preset, per column, or per block with zero code edits:
 
-### Settings and examples
+- **Block delimiters (`BLOCK_<ID>_OPEN`, `BLOCK_<ID>_CLOSE`):** Change any block freely from parentheses `(~/app)` to square brackets `[~/app]`, double brackets `[[~/app]]`, braces `{~/app}`, angle brackets `<~/app>`, guillemets `«~/app»`, vertical bars `|~/app|`, half-blocks `▌~/app▐`, asymmetric pairs `[~/app)`, or empty `""` (bare text). Set `BLOCK_DEFAULT_OPEN` and `BLOCK_DEFAULT_CLOSE` to restyle all blocks at once, and override individual blocks selectively.
+- **Column / group delimiters (`LINE_n_LEFT_OPEN`/`CLOSE`, `LINE_n_RIGHT_OPEN`/`CLOSE`):** Wrap an entire visible column group in `[ ... ]`, `( ... )`, `╭ ... ╮`, `<< ... >>`, or omit them (`""`). Suppressed automatically when the column has zero visible blocks.
+- **Block connectors (`LINE_n_LEFT_JOIN`, `LINE_n_RIGHT_JOIN`, `BLOCK_<ID>_AFTER`):** Replace any inter-block connector freely—for example switching `──` to `-`, `--`, `->`, `─╼➤`, `" │ "`, `" · "`, `" › "`, a single space, or empty `""` (flush adjacent surfaces). `BLOCK_<ID>_AFTER` customizes one specific boundary (such as `BLOCK_USER_AFTER=@` between `user` and `host`, or `BLOCK_CWD_AFTER=─╼➤`) and emits strictly when its authored successor remains immediately adjacent and visible, so hiding `host` never strands a bare `@`.
+- **Line connectors (`LINE_n_PREFIX`, `LINE_n_SUFFIX`):** Replace row anchors freely (`"┌── "`, `"├── "`, `"└── "`, `"╭── "`, `"╰─╼ "`, `"└──╼➤ "`, `+--`, `|--`, `──┐`, `--+`, or `""`).
+- **Column fill (`LINE_n_FILL`, `LINE_n_FILL_PAD`):** Replace the horizontal bridge between opposing columns with any single-cell Safe-Chrome character (`" "`, `─`, `━`, `═`, `┄`, `┈`, `-`, `.`, `·`, `=`, `_`).
+- **Native block markers (`BLOCK_<ID>_MARKER`):** Replace or clear any block's leading native label/glyph (`"CPU "`, `"MEM "`, `"BAT "`, `"git:"`, `"» "`, `"▸ "`, `"• "`, or `""`).
+- **Prompt mark (`MARK`, `MARK_ROOT`):** Replace `$` freely with `>`, `❯`, `➤`, `➜`, `─╼➤`, `=>`, `->`, or any nonempty Safe-Chrome string (`1..8` cells).
 
-These are proposed data contracts. Read UTF-8 with LF, split on the first `=`, preserve literal values and accept whole-line `#` comments. Reject invalid bytes, BOM, NUL, CR, controls, duplicate or unknown keys and malformed values before mutation. Use a closed schema for each kind of file. Only preset files declare `LINE_` and `BLOCK_` families. `prompt.conf` retains selectors, shared controls and the height override. Validate user text as data at load and after composition. Never `source` or `eval` configuration, map entries or sensor values. `LINES` is a map key only. Bash manages the separate shell variables `LINES` and `COLUMNS`.
+**Example 1 — Complete from-scratch preset with mixed delimiters and custom connector (`custom_arrows.conf`):**
 
-| Key family | Values and defaults |
-| --- | --- |
-| `PRESET` | Selector in `prompt.conf` only, default `default`. A preset file contains no recursive selector or activation switch. |
-| `LINES` | Required in a custom file. Omit in `prompt.conf` to keep the preset height. Exactly the three named heights above. |
-| `LINE_n_LEFT`, `LINE_n_RIGHT` | Comma-separated IDs without spaces. Empty by default in a new file. Row numbers run from 1 to the selected height. Reject any final right key, unknown row, empty list member or duplicate placement. |
-| `LINE_n_PREFIX`, `LINE_n_SUFFIX`, `LINE_n_FILL` | Empty prefix, empty upper suffix and space fill by default. The suffix and fill belong only to upper rows. A fill is one supported cell. |
-| `LINE_n_LEFT_JOIN`, `LINE_n_RIGHT_JOIN` | One space by default. Allow literal text such as `->`, an empty join or the reserved `powerline` transition. The right variant requires an upper row. |
-| `LINE_n_FG`, `LINE_n_BG` | Foreground and background of row decorations and ordinary connectors. Default to `MUTED` and the terminal background. Adjacent backgrounds control wedge transitions. |
-| `BLOCK_ID_OPEN`, `BLOCK_ID_CLOSE`, `BLOCK_ID_PAD`, `BLOCK_ID_AFTER` | Substitute the uppercase ID. Empty delimiters and zero padding by default for new files. Padding is 0 or 1 space per side. An omitted outgoing join uses the column default. An explicit empty join touches the next block. |
-| `BLOCK_ID_FG`, `BLOCK_ID_BG`, `BLOCK_ID_ICON` | Default semantic foreground, terminal background and selected map entry. Colors accept a semantic slot (`PRIMARY`, `SECONDARY`, `ACCENT`, `MUTED`, `CONTEXT`, `ERROR`, `SUCCESS`, `WARN`), `default` or `#RRGGBB`. A literal icon overrides the map. Empty suppresses that icon. |
-| `MARK`, `MARK_FG`, `MARK_BG` | Nonempty literal mark, default `$` with `PRIMARY` on terminal background. `FEAT_ROOT_MARK=true` retains the distinctive `#` and error role for a privileged session. |
-| `ICON_SET` | `ascii` by default, `unicode` or a named user map. A built-in preset may explicitly choose Unicode. |
-| `FEAT_ID` | Boolean (`true` or `false`) per placed ID. New files enable listed blocks unless explicitly disabled. Existing feature modifiers, path options, `SYMBOLS`, theme and width controls retain their separate roles. |
-
-In this table `n` is a decimal row number and `ID` is the exact uppercase registry key, including internal underscores. Parse complete known key names. A legacy `SYMBOLS` profile may supply preset punctuation defaults, with explicit fields taking precedence. It never changes block order. Placeholders in key families are documentation only.
-
-A complete small preset from scratch can consist of the following file. Its left group might read `[[dev]]->(~/app)`. A clock sits at the right edge. The mark occupies the next line.
+Produces `[[dev]]─╼➤[~/app] ·························· (22:14)` on row 1 and `"└─╼➤ "` on row 2. Changing `(22:14)` to `[22:14]` or `─╼➤` to `-` requires editing only two keys:
 
 ```text
 LINES=twoline
+SYMBOL_MODE=unicode
 LINE_1_LEFT=user,cwd
 LINE_1_RIGHT=time
-LINE_1_LEFT_JOIN=->
-LINE_1_FILL=.
+LINE_1_LEFT_JOIN=─╼➤
+LINE_1_FILL=·
+LINE_1_FILL_PAD=1
 BLOCK_USER_OPEN=[[
 BLOCK_USER_CLOSE=]]
-BLOCK_CWD_OPEN=(
-BLOCK_CWD_CLOSE=)
+BLOCK_USER_FG=#F8FAFC
+BLOCK_USER_BG=#334155
+BLOCK_USER_PAD=0
+BLOCK_CWD_OPEN=[
+BLOCK_CWD_CLOSE=]
 BLOCK_CWD_FG=#F0F9FF
 BLOCK_CWD_BG=#075985
+BLOCK_CWD_DELIM_FG=#38BDF8
+BLOCK_TIME_OPEN=(
+BLOCK_TIME_CLOSE=)
+TIME_FORMAT=hm
+LINE_2_PREFIX=└─╼
 LINE_2_LEFT=
-MARK=>
+MARK=➤
+MARK_FG=SUCCESS
 ```
 
-The proposed commands below copy the native system preset with the battery hidden.
+**Example 2 — Customize a native preset, preview, save, edit, and update safely:**
 
-```text
+```bash
+prompt_k presets
 prompt_k preset system
 prompt_k disable battery
 prompt_k save work
+# Edit "${XDG_CONFIG_HOME:-$HOME/.config}/prompt-k/presets/work.conf"
+# e.g. set BLOCK_CWD_OPEN=[, BLOCK_CWD_CLOSE=], LINE_2_LEFT_JOIN=─╼➤
 prompt_k preview work
 prompt_k preset work
+# Later session adjustment saved explicitly over the user-owned file:
+prompt_k disable jobs
+prompt_k save --force work
 ```
 
-Edit `work.conf` and preview the file again before activating it. To persist selection, set `PRESET=work` in the applicable `prompt.conf`. Setting the name is distinct from saving its definition. No preset mutation, toggle or preview writes a file implicitly.
+### Native OS symbol art, width policy, and color craft
 
-**Session semantics.** `prompt_k enable <id>` and `prompt_k disable <id>` change visibility in place. Repeating a request has the same effect. For a known ID without a placement, `disable` is already satisfied. An attempt to enable an unplaced ID returns a placement diagnostic and status 2. Preserve dormant placements in native presets for their existing toggles. Enabling a placed block allows it to appear when its data exists. Status distinguishes unplaced, disabled, unavailable, width-hidden and visible. `on` and `off` still govern the entire engine.
+**Elimination of external icon packs.** `prompt-k` ships and accepts **zero** external icon packs, zero Nerd Font mappings, zero Private Use Area (`U+E000`–`U+F8FF`, `U+F0000`+) codepoints, zero emoji glyphs, and zero font installation hooks. Every visual accent, arrow, divider, corner, border, and block marker is constructed strictly from native operating-system characters already present in standard Linux monospace fonts and pure ASCII.
 
-**Changing height.** `prompt_k lines <height>` and an explicit height override in `prompt.conf` use one deterministic projection. Keep the original placement when heights match. Otherwise traverse rows from top to bottom, left then right, retaining disabled IDs. For one row put the ordered list before the mark. For two put it at upper left. For three partition it stably into system readings and remaining context on the first two left lists. Reserve the final row for the mark in these generated layouts. Retain block style, clear positional decorations that no longer fit and report the projection. Re-selecting the source restores its authored positions. A custom file's own `LINES` declares its topology directly and never triggers this projection.
+**Deterministic single-cell width allowlist (verified under `C.UTF-8` via `wc -L`):**
 
-## Rendering and visual design
-
-### Native compositions
-
-Every built-in uses the same data model and can be saved. Keep `default` as the initial choice. The first five retain their existing normal-width behavior unless a user changes it. The last two translate the supplied references into terminal constraints. The table shows normally enabled groups. Conditional blocks disappear when empty.
-
-| Name | Height | Upper rows | Final left group and mark |
+| Group | Approved codepoints / ranges | Width contract | Primary prompt role |
 | --- | --- | --- | --- |
-| `default` | 1 | None | Error, context, identity, path, read-only, Git, environment, jobs and `$` |
-| `minimal` | 1 | None | Error, path, Git and `$` |
-| `compact` | 1 | None | Error, SSH, basename, read-only, Git and `$` |
-| `twoline` | 2 | Default information in a framed left list | `+--$` |
-| `ops` | 2 | Time, environment, SSH, identity, path, read-only, Git, jobs and error, with bracket separators | `+->` |
-| `blocks` | 2 | Left `user,cwd,git` and right `exit_status,time` with mirrored backgrounds | `➤` |
-| `system` | 3 | First `time,cpu,memory,battery`. Second `user,host,cwd,git` with `exit_status` on the right. | Only `❯` and a space |
+| Printable ASCII | `U+0020`–`U+007E` | `1` cell everywhere (`C`, `POSIX`, `UTF-8`, TTY, `dumb`) | Universal baseline chrome, delimiters, arrows (`->`, `=>`), text labels (`CPU`, `MEM`, `BAT`, `git`, `ro`, `err`) |
+| Box Drawing | `U+2500`–`U+257F` (`─━═│┃║┌┐└┘├┤┬┴┼╭╮╰╯╼╾┄┈`) | `1` cell on standard Linux `UTF-8` locales | Tree/frame line connectors (`┌──`, `├──`, `└──`, `╭──`, `╰──`), horizontal fills (`─`, `┄`, `═`), thin dividers (`│`) |
+| Block Elements | `U+2580`–`U+259F` (`█▌▐▏▕▎▊░▒▓`) | `1` cell on standard Linux `UTF-8` locales | Flush colored-surface transitions, accent edge bars, shaded caps (`▌`, `▐`, `▏`, `▕`, `▓`, `▒`, `░`) |
+| Curated Geometric Shapes (non-emoji) | `▸` (`U+25B8`), `◂` (`U+25C2`), `▹` (`U+25B9`), `◃` (`U+25C3`), `►` (`U+25BA`), `◄` (`U+25C4`), `◆` (`U+25C6`), `◇` (`U+25C7`), `●` (`U+25CF`), `○` (`U+25CB`), `◢`–`◥` (`U+25E2`–`U+25E5`) | `1` cell (explicitly excludes `U+25AA`, `U+25AB`, `U+25B6`, `U+25C0`, which carry Unicode `Emoji=Yes` risk) | Directional pointers, compact status markers, angled color transitions |
+| Curated Arrows & Typographic Markers | `→` (`U+2192`), `←` (`U+2190`), `↑` (`U+2191`), `↓` (`U+2193`), `↔` (`U+2194`), `⇒` (`U+21D2`), `⇐` (`U+21D0`), `↳` (`U+21B3`), `↪` (`U+21AA`), `›` (`U+203A`), `‹` (`U+2039`), `»` (`U+00BB`), `«` (`U+00AB`), `·` (`U+00B7`), `•` (`U+2022`), `❯` (`U+276F`), `❮` (`U+276E`), `➤` (`U+27A4`), `➜` (`U+279C`), `✓` (`U+2713`), `✗` (`U+2717`), `×` (`U+00D7`), `±` (`U+00B1`) | `1` cell (zero variation selectors, zero emoji presentation) | Prompt marks (`❯`, `➤`, `➜`), block connectors (`─╼➤`, `→`, `›`), git/status markers (`»`, `✓`, `✗`, `•`) |
 
-The following examples are illustrative terminal text. The renderer adds one space after the mark for the cursor. Reference 1 (`blocks-02-style.png`) motivates the opposing edges and adjacent colored surfaces. Reference 2 (`three-lines-style.png`) motivates the separate information, context and input rows. The samples substitute portable symbols for font-specific dividers.
+**Strict width and locale rules:**
+
+1. Any chrome key containing codepoints outside this closed table (including PUA, emoji, combining marks `Mn`/`Mc`/`Me`, C0/C1 controls, format controls `Cf`, or East Asian Wide/Fullwidth `W`/`F`) is **rejected at config validation time**.
+1. On terminals configured with East Asian Ambiguous-Width = Double (some CJK terminal profiles), box-drawing and geometric glyphs (`eaw=A`) can render two cells wide; operators on those terminals select `SYMBOL_MODE=ascii`, which guarantees strict `1`-cell ASCII everywhere.
+1. For dynamic sensor strings (`cwd`, `git` branch, `venv`), if every character belongs to the verified `1`-cell set, exact column-fill math applies; if any unapproved or multi-cell character (such as CJK filenames or combining accents) appears on an upper row, exact fill is disabled for that row and left/right groups fall back cleanly to a single separating space so Readline never drifts.
+
+**Automatic deterministic Unicode-to-ASCII downgrade table** (active when `SYMBOL_MODE=ascii`, non-UTF-8 locale such as `LC_ALL=C`/`LANG=POSIX`, or `TERM=dumb`):
+
+| Native Unicode artwork | Deterministic ASCII equivalent | Role |
+| --- | --- | --- |
+| `┌──`, `╭──` | `+--` | Top line connector |
+| `├──`, `│` | `\|--`, `\|` | Middle line connector / vertical divider |
+| `└──`, `╰──` | `+--` | Bottom line connector |
+| `──┤`, `──┐`, `──┘` | `--+` | Right line suffix |
+| `─`, `━`, `═`, `┄`, `┈`, `╼`, `╾` | `-` | Horizontal bar / fill / connector stem |
+| `─╼➤`, `──>`, `→`, `⇒` | `->` | Directional block connector |
+| `❯`, `➤`, `➜`, `▸`, `►`, `›`, `»` | `>` | Prompt mark / right pointer / git marker |
+| `❮`, `◂`, `◄`, `‹`, `«` | `<` | Left pointer |
+| `▌`, `▐`, `▏`, `▕`, `▎`, `▊`, `█`, `░`, `▒`, `▓` | `\|` (or space in flush fill) | Surface edge / cap |
+| `✓`, `✗`, `×` | `ok`, `err`, `x` | Status indicator |
+| `·`, `•`, `◆`, `◇`, `●`, `○` | `.` or `*` | Compact separator / dot marker |
+
+**Graphic design, proportion, and color craft:**
+
+- **Visual hierarchy and proportion:** Keep structural chrome (`PREFIX`, `SUFFIX`, `FILL`, joins) low-contrast (`MUTED`), reserve one clear focal color for `cwd`, pair alert states (`ERROR`, `WARN`) with explicit text (`err:N`, `ro`, `#`), and leave command input on the terminal's native foreground/background. Use `PAD=1` for blocks with explicit backgrounds and `PAD=0` for bare or bracketed text so proportions remain clean at `80` columns.
+- **Adjacent colored surfaces without PUA fonts (`JOIN_STYLE=surface`):** Compute transitions strictly **after** empty-block filtering and overflow shedding. For adjacent visible blocks `A` and `B`:
+    1. When resolved `BG(A) != BG(B)`: paint the configured boundary glyph (`LINE_n_LEFT_JOIN`, such as flush `""`, `▌`, `▐`, `▸`, or `►` on the left; `""`, `▐`, `▌`, `◂`, or `◄` on the right) with `fg = BG(A), bg = BG(B)` on the left column and `fg = BG(B), bg = BG(A)` on the right column. Outer caps (`LINE_n_LEFT_CAP` / `LINE_n_RIGHT_CAP`, for example `▌`/`▐` or `▸`/`◂`) render on terminal `default` background and vanish when the column is empty.
+    1. When resolved `BG(A) == BG(B)`: emit `LINE_n_<SIDE>_THIN_JOIN` (default `│` / `|`, or configurable `›` / `‹` / `·`) in `LINE_n_<SIDE>_JOIN_FG` on the shared background so identically colored neighbors stay visibly separated.
+    1. **Typography precision note:** Flush color abutment (`JOIN=""`) and Unicode Block Elements (`▌`, `▐`, `▏`, `▕`) tile edge-to-edge without gaps across all standard Linux monospace fonts; geometric triangles (`▸`, `◂`) remain available as an explicit choice with the documented caveat that some fonts introduce hairline side bearings. In `ASCII` or 8/16-color foreground-only mode, `surface` transitions downgrade automatically to plain `>` / `<` or `|` separators.
+- **Color model and light/dark terminal readability:** Accept semantic slots (`PRIMARY`..`WARN`), `default`, terminal-theme-following ANSI indices (`ansi:0`..`ansi:255`), and `#RRGGBB` truecolor.
+    - Presets intended to adapt automatically to **both light and dark terminal themes** SHOULD use semantic slots or ANSI `ansi:0`..`ansi:15` with `BG=default`.
+    - Presets using explicit `#RRGGBB` backgrounds (`blocks`) are self-contained across any terminal background because both `FG` and `BG` are controlled per block.
+    - All illustrative pairs below exceed the [WCAG 4.5:1 contrast target](https://github.com/w3c/wcag/blob/main/guidelines/sc/20/contrast-minimum.html) (computed via sRGB relative luminance):
+
+| Context | Role | Foreground | Background | Calculated contrast |
+| --- | --- | --- | --- | --- |
+| `blocks` (surface-independent) | Identity (`user`/`userhost`) | `#F8FAFC` | `#334155` | `9.90:1` |
+| `blocks` (surface-independent) | Working directory (`cwd`) | `#F0F9FF` | `#075985` | `7.09:1` |
+| `blocks` (surface-independent) | Git branch (`git`) | `#1A2E05` | `#BEF264` | `11.19:1` |
+| `blocks` (surface-independent) | Time (`time`) | `#0F172A` | `#CBD5E1` | `12.02:1` |
+| `blocks` (surface-independent) | Error (`exit_status`) | `#FEF2F2` | `#991B1B` | `7.60:1` |
+| `system` on dark `#101419` | `time`, `cpu`/`memory`, `battery`, `user`, `host`, `cwd`, `git`, `mark`, `exit_status` | `#22D3EE`, `#5EEAD4`, `#A3E635`, `#F472B6`, `#FDE047`, `#FB923C`, `#E879F9`, `#4ADE80`, `#FDA4AF` | `#101419` | `6.98:1` – `14.02:1` |
+| Light-terminal palette on `#FFFFFF` | `time`, `cpu`/`memory`, `battery`, `user`, `host`, `cwd`, `git`, `mark`, `exit_status` | `#0E7490`, `#0F766E`, `#3F6212`, `#BE185D`, `#A16207`, `#C2410C`, `#86198F`, `#15803D`, `#B91C1C` | `#FFFFFF` | `4.92:1` – `8.24:1` |
+
+- **Color kill-switches and depth downgrade:** Respect `COLOR=false`, `THEME=none`, `THEME=0`, nonempty `NO_COLOR`, absent `TERM`, `TERM=dumb`, and disabled host palettes unconditionally before any block color override. Downgrade `#RRGGBB` cleanly to nearest 256-color index at `256` depth, to semantic foregrounds on `default` background at `8`/`16` depth (dropping filled backgrounds when contrast cannot be guaranteed), and to plain text when color is inactive. Wrap all nonprinting SGR sequences in `\[` and `\]` strictly in `ps1` mode, omit wrappers in `preview`, and emit SGR reset (`0m`) before every newline and before command input.
+
+### Native presets and terminal cell fitting
+
+All eight native presets ship as declarative files under `<bundle-root>/presets/<name>.conf`. Renaming the legacy `twoline` preset to `stacked` resolves its name collision with `LINES=twoline`, and shipping `framed` provides an immediate native replacement for retired `SHAPE=boxed`.
+
+| Native preset | `LINES` | `SYMBOL_MODE` | Upper rows | Final row and mark |
+| --- | --- | --- | --- | --- |
+| `default` | `singleline` | `ascii` | None | `exit_status`, `container`, `chroot`, `ssh`, `userhost`, `cwd`, `readonly`, `git`, `venv`, `jobs` + `$` |
+| `minimal` | `singleline` | `ascii` | None | `exit_status`, `cwd`, `git` + `$` |
+| `compact` | `singleline` | `ascii` | None | `exit_status`, `ssh`, `cwd` (`basename`), `readonly`, `git` + `$` |
+| `stacked` (was `twoline`) | `twoline` | `ascii` | Row 1 left (`+--` prefix): default context blocks | `+--$` |
+| `framed` (replaces `boxed`) | `twoline` | `ascii` | Row 1 left (`+--` prefix, `--` join, `--+` suffix): bracketed context blocks | `+--$` |
+| `ops` | `twoline` | `ascii` | Row 1 left (`+-` prefix, `-` join): `time`, `container`, `chroot`, `ssh`, `userhost`, `cwd`, `readonly`, `git`, `venv`, `jobs`, `exit_status` | `+->` |
+| `blocks` | `twoline` | `auto` | Row 1 left (`user`, `cwd`, `git`) + right (`exit_status`, `time`) with contrasting colored surfaces (`JOIN_STYLE=surface`) | `➤` (ASCII `>`) |
+| `system` | `threeline` | `auto` | Row 1 left grouped `[ time │ cpu │ memory │ battery ]`; Row 2 left (`user@host`, `cwd`, `git`) + `─` fill + right (`exit_status`) | `└── ❯` (ASCII `+-- >`) |
+
+**Illustrative renders (Unicode mode and automatic ASCII downgrade):**
 
 ```text
- dev > ~/projects/webapp > main                          < err:1 < 22:14
-➤
+blocks (Unicode / surface mode, 80 cols):
+ dev ▸ ~/projects/webapp ▸ » main ▸                         ◂ ✗ 1 ◂ 22:14
+➤ 
 
-┌── [22:14]  [CPU 12%]  [MEM 34%]  [BAT 87%]
-├── dev@box  ~/projects/webapp  main ─────────────────────────── [err:1]
-└── ❯
+blocks (automatic ASCII fallback, 80 cols):
+ dev > ~/projects/webapp > git:main >                     < err:1 < 22:14
+> 
+
+framed (ASCII native replacement for former SHAPE=boxed):
++--[dev@box]--[~/projects/webapp]--[git:main]--+
++--$ 
+
+system (Unicode, 80 cols — expresses reference 2 row-1 group delimiters):
+┌── [ 22:14 │ CPU 12% │ MEM 34% │ BAT 87% ]
+├── dev@box  ~/projects/webapp  » main ──────────────────────────── [✗ 1]
+└── ❯ 
+
+system (automatic ASCII fallback, 80 cols):
++-- [ 22:14 | CPU 12% | MEM 34% | BAT 87% ]
+|-- dev@box  ~/projects/webapp  git:main ------------------------ [err:1]
++-- > 
 ```
 
-To reproduce the grouping, this excerpt gives the structural values of `system`. Explicit slot colors and any disabled placements stay in the native definition.
+**Declarative native preset excerpt (`presets/system.conf`):**
 
 ```text
 LINES=threeline
-LINE_1_PREFIX=┌──
+SYMBOL_MODE=auto
+TIME_FORMAT=hm
+LINE_1_PREFIX=┌── 
 LINE_1_LEFT=time,cpu,memory,battery
-LINE_2_PREFIX=├──
+LINE_1_LEFT_OPEN=[ 
+LINE_1_LEFT_CLOSE= ]
+LINE_1_LEFT_JOIN= │ 
+LINE_2_PREFIX=├── 
 LINE_2_LEFT=user,host,cwd,git
-BLOCK_USER_AFTER=@
 LINE_2_RIGHT=exit_status
 LINE_2_FILL=─
-LINE_3_PREFIX=└──
+LINE_2_FILL_PAD=1
+LINE_2_LEFT_JOIN=  
+BLOCK_USER_AFTER=@
+BLOCK_USER_FG=PRIMARY
+BLOCK_HOST_FG=SECONDARY
+BLOCK_CWD_FG=ACCENT
+BLOCK_GIT_MARKER=» 
+BLOCK_EXIT_STATUS_OPEN=[
+BLOCK_EXIT_STATUS_CLOSE=]
+LINE_3_PREFIX=└── 
 LINE_3_LEFT=
-ICON_SET=unicode
 MARK=❯
+MARK_FG=SUCCESS
 ```
 
-The native `system` preset uses `BLOCK_USER_AFTER=@` between separately colored identity fields. The general adjacency rule emits this join only when `host` is still its next neighbor. If either side is absent, revert to normal spacing between remaining fields. The native frame is optional in a saved copy. For `blocks`, set `LINE_1_LEFT_JOIN=powerline`, `LINE_1_RIGHT_JOIN=powerline` and one cell of block padding. Each column chooses the orientation of the transition. To place context on the last row, put `cwd` in `LINE_3_LEFT` and remove it from row two. The mark stays last. Three-row system information is a preset convention.
-
-### Fit in terminal cells
-
-1. Filter disabled, missing and inapplicable values. Prepare unescaped visible content first. A block consists of opening delimiter, left padding, optional icon and spacing, value, right padding and closing delimiter. Count only printable cells, including all separators and caps.
-1. For an upper row let `W` be a valid positive terminal width. Let `L` include the prefix and decorated left side, and `R` the decorated right side and suffix. With both sides present, `gap = W - L - R` must be at least one. For `W=80`, `L=32` and `R=12`, insert 36 cells. The right side begins at column 69 and ends at 80. There is no trailing space.
-1. Left only uses no fill. Right only uses leading spaces after any prefix. With both lists absent, keep the requested newline and structural prefix but remove dangling caps, fill and suffix. A blank upper row never silently turns into another height. The final row has no fill. Reserve the mark, its following space and room for input.
-1. On overflow, drop decorative padding and icons, shorten the path with its basename preserved where possible, then remove optional rightmost information starting on the right. Recompute neighbors and width after each removal. Retain error code and root marker as long as they fit. At extreme widths use a safe short mark. Empty lists must never suppress it. Never truncate an ANSI sequence or leave a partial glyph. Restore the full configuration when space returns.
-1. Keep `ADAPTIVE_WIDTH` and `NARROW_THRESHOLD` for early reduction. Below the configured threshold, the adaptive policy can start with the basename and omit secondary readings before collection. Turning that policy off still requires a no-overlap check. Missing or invalid `COLUMNS` disables padding and places the two groups consecutively with one space. It never drives unbounded allocation.
-
-The fast path counts printable ASCII and approved single-cell artwork. Resolve approved single-cell glyphs by the selected font and locale profile. Reject zero-width or multi-cell fills. For unknown width in dynamic text, disable exact fill and use the same sequential fallback. If the row cannot be bounded, reduce optional information and use a safe abbreviated path. A long command may still wrap normally. Never equate Bash string length with display width. GNU `wc -L` is a test oracle for simple cases. It cannot verify a terminal font. Test the last physical column, resize, wide CJK, combining marks and wrapped input in a real terminal. Upper-row alignment is guaranteed only for measured content and verified terminal behavior. Do not move the cursor with save/restore sequences.
-
-### Color and shape
-
-Foreground and background belong to each block. Style its padding and delimiters on the same background. Use one cell of interior padding for filled blocks, zero for compact text. Use restrained neutral separators and one accent for the working directory. Reserve alert colors for a state also named in text. Keep ordinary command input on the terminal's own colors.
-
-| Role in `blocks` | Foreground | Background | Calculated contrast |
-| --- | --- | --- | --- |
-| Identity | `#F8FAFC` | `#334155` | 9.90∶1 |
-| Working directory | `#F0F9FF` | `#075985` | 7.09∶1 |
-| Branch | `#1A2E05` | `#BEF264` | 11.19∶1 |
-| Time | `#0F172A` | `#CBD5E1` | 12.02∶1 |
-
-For `system` on a dark `#101419` reference surface, use cyan `#22D3EE` for time, mint `#5EEAD4` for readings, green `#A3E635` for battery, pink `#F472B6` for user, yellow `#FDE047` for host, orange `#FB923C` for path, violet `#E879F9` for Git, green `#4ADE80` for the mark and rose `#FDA4AF` for errors. The lowest calculated ratio there is 6.98∶1. These example sRGB pairs use [relative luminance](https://github.com/w3c/wcag/blob/main/guidelines/terms/20/relative-luminance.html) and [contrast ratio](https://github.com/w3c/wcag/blob/main/guidelines/terms/20/contrast-ratio.html). Use the [4.5∶1 text guideline](https://github.com/w3c/wcag/blob/main/guidelines/sc/20/contrast-minimum.html) as a design target. A remapped palette, unknown background or font still needs visual testing.
-
-**Adjacent surfaces.** Compute transitions only after filtering and fitting. For visible blocks A and B in visual order, a right-pointing wedge uses foreground A's background and background B's background. A left-pointing wedge reverses those roles. At equal resolved backgrounds use a thin divider or a space. End the left group with an outward tip on terminal background and start the right group with its mirror. Suppress both tips on empty groups. If either color is unknown or unsupported, use a normal text separator. A missing middle block changes one boundary, never leaves two.
-
-Prefer explicit block colors over preset defaults and semantic theme slots. Respect `COLOR=false`, `THEME=none`, `THEME=0`, nonempty `NO_COLOR`, absent `TERM`, `TERM=dumb` and a disabled host palette before any color override. Use validated truecolor where supported, a reviewed indexed approximation at 256 colors and readable semantic foregrounds on terminal background at 8 or 16 colors. Drop backgrounds when the pair becomes indistinguishable. Only the encoder produces terminal controls. Wrap nonprinting SGR in `\[` and `\]` for `PS1`, omit these wrappers in preview and reset color before each newline and before input.
-
-### Icon sets
-
-Provide complete ASCII names and symbols for the registry, a conservative Unicode set, and an opt-in mapping for a user-provided Nerd Font Mono. Keep ordinary identity and path text free of automatic icon prefixes in the ASCII set. A named map at `$XDG_CONFIG_HOME/prompt-k/icons/<name>.conf` uses the same name, trust and literal grammar as presets. Recognize `ICON_<ID>`, `JOIN_LEFT` and `JOIN_RIGHT` for the respective block and the two opposing column transitions. A custom map can supply another open icon set without changes to layout or data providers.
-
-A map may define `ICON_GIT=⑂` or a verified single-cell glyph. Treat the set as a finite mapping. Never load font binaries, look up glyphs over the network or parse the upstream catalog on redraw. A selected but invalid file fails validation. For a missing entry or untrusted width, fall back per symbol to a readable Unicode alternative where safe, then ASCII. Use `CPU`, `MEM`, `BAT`, `git`, `>`, `<`, `+--` and `-` as examples. Non-UTF locales and dumb terminals force ASCII decoration. Disabled color alone need not remove usable glyphs.
-
-A UTF-8 locale cannot prove that a font contains a glyph. Select private-use symbols only by explicit map choice and preview. If boxes or overlap occur, select `ascii`. Keep upstream font and glyph licenses separate. Require provenance and redistribution review for any mapping shipped with the project. No font distribution or external package adoption is part of this proposal.
-
-## System readings
-
-Use fixed, read-only Linux interfaces and Bash builtins. Collect only enabled, placed readings once per visible prompt. Values represent the kernel view available to the shell, which can differ from container limits. The clock and percentages are snapshots. Waiting at the prompt never starts another sample.
-
-| ID | Source and definition | Missing or boundary behavior |
-| --- | --- | --- |
-| `time` | Reuse `pk_context.sh:429–432` and its builtin clock. | Keep the current time format. Examples shorten it for readability. |
-| `cpu` | From the aggregate `cpu` line of `/proc/stat`, sum deltas of user, nice, system, IRQ and soft IRQ as busy. Total adds idle, I/O wait and steal. Show `100 × busy / total` over the interval between consecutive valid prompt readings. | Do not add guest counters again. First sample establishes the baseline without a number. Skip a zero total, reset on decreasing counters, failed reads, disable or teardown. Never sleep to obtain another sample. |
-| `memory` | Read `MemTotal` and `MemAvailable` once from `/proc/meminfo` in matching units. Show `100 × (total − available) / total`. | Skip missing, malformed or inconsistent values, including a nonpositive total. Keep a genuine 0%. |
-| `battery` | Under `/sys/class/power_supply` consider entries of type `Battery`, excluding `scope=Device` and `present=0`. Read each eligible `capacity` as an integer from 0 to 100. | A missing `present` means present. Omit invalid or vanished devices. Show multiple valid percentages in stable device-name order within the same block, separated by `/`. Do not average unequal batteries. |
-
-Round computed ratios to the nearest whole percent. Validate numeric fields and bounds before arithmetic. A missing reading removes its own label, delimiters and connectors. Preview may use an isolated copy of the sample state but must never advance the live CPU interval. Reuse Linux `proc_stat(5)` and `proc_meminfo(5)` definitions, the [power supply ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power) and the kernel's [device scope distinction](https://github.com/torvalds/linux/blob/master/drivers/power/supply/power_supply_core.c). I/O wait can decrease. Treat that interval as unavailable.
-
-**Test vectors.** A delta of 12 busy ticks and 88 idle ticks yields 12%. Memory with 660 available out of 1,000 yields 34%. A system battery at 87 and a peripheral at 20 yield only 87%. Without a battery the native first row closes after memory. A fresh shell may initially show only the clock and memory. These are expected results for future fixtures.
-
-## Research and tradeoffs
-
-### Lessons from the eight references
-
-The comparison uses upstream documentation and source excerpts reviewed on 2027-01-01. Branch links may change. The evidence supports specific design patterns. Performance in Bash and redistribution rights require separate verification.
-
-| Primary source | Observed pattern | Decision for this design |
-| --- | --- | --- |
-| [Tide item printer](https://github.com/IlanCosman/tide/blob/main/functions/_tide_print_item.fish) and [height selection](https://github.com/IlanCosman/tide/blob/main/functions/tide/configure/choices/lean/lean_prompt_height.fish) | Distinguishes equal backgrounds, opposite sides and prompt height. | Treat joins as relationships between visible surfaces. Keep height independent of the frame. |
-| [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts/blob/master/readme.md), [width options](https://github.com/ryanoasis/nerd-fonts/wiki/ScriptOptions) and [license audit](https://github.com/ryanoasis/nerd-fonts/blob/master/license-audit.md) | Glyph sources, widths and licensing differ across sets. | Use semantic keys, test Mono glyphs and retain a complete ASCII route. |
-| [Pure](https://github.com/sindresorhus/pure/blob/main/readme.md) | Selective identity, exit feedback on the mark and asynchronous Git checks reduce distraction. | Preserve conditional identity and a clear mark. Always allow a readable error code without color. |
-| [Hydro](https://github.com/jorgebucaran/hydro/blob/main/README.md) | Separates symbols from colors and compresses Git state into small indicators. | Keep optional detail switches. Measure synchronous work before considering any worker. |
-| [Starship fill](https://github.com/starship/starship/blob/main/docs/config/README.md#fill) and [right prompt](https://github.com/starship/starship/blob/main/docs/advanced-config/README.md#enable-right-prompt) | Upper-row fill and an input-side prompt are different mechanisms. Bash input-side support requires extra integration. | Use cell fill on upper rows only. Leave line editing to Readline. |
-| [Spaceship prompt order](https://github.com/spaceship-prompt/spaceship-prompt/blob/master/docs/config/prompt.md#prompt-order) | A list selects and orders known sections including user, host and directory. | Give each column a list of registered IDs. Keep presentation out of the list. |
-| [Synth Shell component list](https://github.com/andresgongora/synth-shell/blob/master/.gitmodules) | The prompt is a separately maintained component of a larger shell suite. | Preserve the existing optional bundle interface and independent release tests. |
-| [Synth Shell Prompt segment formatting](https://github.com/andresgongora/synth-shell-prompt/blob/master/synth-shell-prompt/synth-shell-prompt.sh) | `printSegment` uses the current and next backgrounds when coloring a separator. | Apply the same adjacency principle after filtering. Keep all terminal encoding in one owner. |
-
-### Selection
-
-The required capabilities are portable presets, a safe editing line and independent host operation. Treat these as hard gates. Among feasible options favor simpler maintenance, lower steady-state work and fewer dependencies. The ordinal ratings below are engineering judgments from the inspected contracts and baseline before implementation. There is no weighted total or cross-project benchmark.
-
-| Option | Fit | Maturity | Host safety | Efficiency | Maintenance | Native availability | Tradeoff |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Bare `PS1` and Bash builtins | 2 | 5 | 4 | 5 | 2 | 5 | Native primitives lack a preset registry and layout validation. |
-| Existing `prompt-k` unchanged | 2 | 3 | 4 | 4 | 3 | 5 | Lowest migration cost. Cannot express custom columns, backgrounds or three rows. |
-| External Starship adapter, [ISC](https://github.com/starship/starship/blob/main/install/macos_packages/pkg_resources/English.lproj/license.html) | 3 | 4 | 3 | 3 | 2 | 2 | Gains a mature formatter but adds an executable, a different configuration model and a bridge to the existing lifecycle. |
-| Extend the existing Bash plan | 5 | 3 | 4 | 4 | 4 | 5 | Reuses activation, parsing and providers. Requires explicit width and transition tests. |
-
-Scale runs from 1 (poor) to 5 (best fit). Native and first-party options require no new external license. A renderer per preset would make each demo easy but duplicate filtering, escaping, measurement and teardown tests. Choose one plan and encoder. If full arbitrary-Unicode alignment or right-side editing becomes mandatory, reassess the dependency and maintenance tradeoff using measured cases. Neither extension is a premise of this release.
-
-## Impacts and safeguards
-
-### Performance budget
-
-Warm measurements cover `_prompt_k_precmd` including prompt construction, before terminal output. Each of three fresh interactive sessions used 96 columns, `TERM=xterm-256color`, `C.UTF-8`, a short path outside Git and the same simulated container. For each preset in table order, discard 20 warmups, time 200 calls with `EPOCHREALTIME` and take sorted observations 100 and 190. Ranges below span the three runs. The wall clock and scheduler introduce noise. These numbers exclude startup, terminal painting, Git work and the proposed system providers.
-
-| Current preset | Median range | 95th percentile range |
-| --- | --- | --- |
-| `minimal` | 4.246–4.269 ms | 4.609–4.733 ms |
-| `default` | 7.011–7.092 ms | 7.445–7.572 ms |
-| `ops` | 8.116–8.209 ms | 8.619–8.719 ms |
-
-**Proposed decision limits.** Repeat baseline and candidate on the same machine. For unchanged presets require the median of three p95 values to stay within 20% of the paired baseline. For `system` target p95 at or below 15 ms outside Git on the reference setup. Treat these as review targets until M0 reproduces the baseline. Measure cold activation, ordinary repositories, a detached head and large worktrees separately. Never hide a latency regression by dropping required information.
-
-Require zero steady-state subprocesses outside Git with unchanged terminal capabilities, zero reads for disabled unshared providers, no per-render configuration I/O and no persistent sample history beyond the latest CPU counters. Interrogate terminal capabilities at activation or capability change. Verify counts independently of timings. The ordinary Git path uses one local status request. `pk_context.sh:230–246` can use both `symbolic-ref` and `rev-parse` for a detached head when both detail switches are off. Preserve that bounded exception or improve it after measurement. A process count does not bound Git latency.
-
-### Risk register
-
-Likelihood is a qualitative engineering estimate. The owner column specifies proposed review responsibility. Actual assignments remain with the repository owner. No external service, secret or runtime credential is needed.
-
-| Concern and likelihood | Impact | Control, trigger and recovery | Proposed reviewer |
-| --- | --- | --- | --- |
-| Shell expansion or invalid visual input · possible | Misleading or unsafe prompt | Reject unsafe files and control bytes. Sanitize values before measuring. Encode literal text at the final Bash boundary for both `promptvars` states. On validation failure keep the old state. | Parser and security reviewer |
-| Font, locale or resize variation · likely | Wrap or cursor drift | Test measured widths and repeated refreshes. Use plain separators and sequential output for unknown widths. Any input corruption blocks release. | Terminal operator |
-| Peer hooks, style ownership or host theme mutation · observed or possible | Wrong status, double updates or host-wide visual changes | Test actual prompt loops and live switches. Read host slots without calling `theme_apply` during preview or redraw. Treat an explicit host theme change as a separate user action. If isolation cannot be proven, keep the old bundle. | Both maintainers |
-| Changing Linux data or slow sysfs reads · possible | Stale information or delayed typing | Drop invalid samples, test hot removal and slow devices. Compare enabled and disabled latency. Disable a costly block explicitly while investigating. | Provider maintainer |
-| Sensitive context on screen or in saved data · possible | Disclosure through screenshots or shared files | Preserve identity suppression and use synthetic examples. Save settings only. Diagnostics report source, key, block and reason without dumping values. | Operator |
-| Interrupted write or incompatible configuration · possible | Lost customization or failed activation | No replacement on save. Test interrupted publication, invalid keys, old startup settings and recovery from a preserved pair. | Storage maintainer |
-| Duplicated defaults and optional asset upkeep · likely without review | Higher support and upgrade cost | Keep one registry and one preset schema. Review icon licenses and mappings before shipping and when upstream changes. Retain the ASCII path independently. | Project maintainer |
-
-Use existing `status`, `doctor` and `preview` for inspection. Expose configured and effective height, source of the selected preset, active icon set and specific fallback reason. No background logging or telemetry. The main costs are parser, rendering and regression work, operator migration, terminal testing and maintaining icon maps. Deployment remains a user-owned bundle. Monetary cost, field latency and cross-terminal fidelity are `not-assessed`. Measure before release. Recheck after Bash, Readline, font or host changes.
-
-## Migration and delivery
-
-### Direct migration guide
-
-This is a breaking release. Keep the old engine and its unmodified configuration together until the replacement passes acceptance. Prepare a separate copy of the settings, verify both initialization paths and replace the pair as a unit. Do not edit the live startup file during migration tests. A user with no shape settings can keep the existing preset name. At narrow widths the new fit policy retains the requested height. The baseline's automatic collapse to one row is retired.
-
-| Existing input | New input or action | Verification |
-| --- | --- | --- |
-| `SHAPE=inherit` | Remove the key. | The selected preset owns the height. |
-| `SHAPE=singleline` or `SHAPE=twoline` | Use `LINES=singleline` or `LINES=twoline`. | Verify the generated order if changing the preset's native height. |
-| `SHAPE=boxed` | Select a two-line preset with the explicit frame below. | Confirm one newline, matching separators and closing edge. |
-| `prompt_k shape singleline` or `prompt_k shape twoline` | Use `prompt_k lines singleline` or `prompt_k lines twoline`. | Check `status` and `preview`. For a third row use `prompt_k lines threeline`. |
-| `prompt_k shape boxed` | Select a personal framed preset by name. | The word `boxed` is never a height. |
-| `PRESET=twoline` | Keep as written. | A preset name and a height are independent fields. |
-| A full copy of `prompt.conf.example` | Leave only intentional overrides, preserving deliberate feature restrictions. | Select two different presets and confirm their intended visibility and path styles. |
-
-A replacement for the former frame can start from this complete personal preset. Add any other desired IDs to the first list in the original order. Set corresponding delimiters explicitly if they differ. Use `PRESET=framed` to select a file named `framed.conf`.
+**Declarative native preset excerpt (`presets/framed.conf`):**
 
 ```text
 LINES=twoline
-LINE_1_LEFT=userhost,cwd,git
+SYMBOL_MODE=ascii
 LINE_1_PREFIX=+--
+LINE_1_LEFT=exit_status,container,chroot,ssh,userhost,cwd,readonly,git,venv,jobs
 LINE_1_LEFT_JOIN=--
 LINE_1_SUFFIX=--+
-BLOCK_USERHOST_OPEN=[
-BLOCK_USERHOST_CLOSE=]
-BLOCK_CWD_OPEN=[
-BLOCK_CWD_CLOSE=]
-BLOCK_GIT_OPEN=[
-BLOCK_GIT_CLOSE=]
+BLOCK_DEFAULT_OPEN=[
+BLOCK_DEFAULT_CLOSE=]
 LINE_2_PREFIX=+--
+LINE_2_LEFT=
 MARK=$
 ```
 
-No alias, dual parser or automatic rewrite ships. An old key or height in a file must stop that load with a migration diagnostic. An old CLI spelling returns usage status 2. On the first failed activation keep standalone input usable or let the host fall back. A failed live reload preserves the prior valid plan. Restore both the old engine and its matching files to roll back. The old engine cannot interpret a new preset. Preserve custom files separately.
+**Terminal cell fitting and overflow shedding:**
 
-### Phases and milestones
+1. Filter disabled, empty, and inapplicable blocks first; prepare unescaped plain content per visible block (`OPEN + PAD + MARKER + VALUE + PAD + CLOSE`).
+1. Measure printable cell widths strictly via the verified 1-cell allowlist. For each upper row with valid positive `COLUMNS = W`, let `L` be the cell count of `PREFIX + LEFT_GROUP` and `R` be `RIGHT_GROUP + SUFFIX`. When both sides are visible, require `gap = W - L - R >= 1`. Example: for `W=80`, `L=38`, `R=7`, `gap = 35`; with `LINE_2_FILL=─` and `LINE_2_FILL_PAD=1`, emit `1` space + `33` `─` + `1` space so the right column begins at column `74` and ends cleanly at column `80` with zero trailing space.
+1. Left-only upper rows emit no fill; right-only upper rows emit `W - R - len(PREFIX)` leading spaces after `PREFIX`. When both columns are empty, keep the declared newline and structural height (behavior of bare prefix tracked in `Q04`), suppress dangling caps, fill, and suffix, and never collapse `threeline`/`twoline` into `singleline`.
+1. On overflow (`L + R + 1 > W` on an upper row, or final row exceeding `W` minus mark, trailing space, and minimum input reserve of `12` cells): (a) drop interior `PAD` and optional `MARKER` strings, (b) compact `cwd` toward `basename`, (c) shed Tier `3` blocks right-to-left (right column first, then left column), (d) shed Tier `2` blocks right-to-left. Recompute visible neighbors, joins, and cell counts after every step. Retain `exit_status`, root indicator, and `MARK` as long as they fit; at extreme widths (`W < 20`), emit a minimal safe mark (`$` or `#`) and space. Never split an ANSI escape or UTF-8 sequence.
+1. Below `NARROW_THRESHOLD` when `ADAPTIVE_WIDTH=true`, proactively compact `cwd` to `basename` and skip Tier `3` sensor collection entirely; still enforce the no-overlap guard when `ADAPTIVE_WIDTH=false`. Unset or invalid `COLUMNS` disables right-edge fill and joins visible left and right groups with one single space. Never use ANSI cursor save/restore or absolute cursor positioning (`CSI s`/`u`/`G`).
 
-Each phase starts only after its stated prerequisites. The order keeps a usable baseline at each checkpoint. Publish the changed vocabulary and schema together only after the final gate. Internal development checkpoints do not create a compatibility period.
+### Linux system telemetry
 
-| Phase and prerequisite | Work and deliverable | Exit milestone and decision | Reversal |
-| --- | --- | --- | --- |
-| 0 · Approved development scope | Freeze the two revisions. Reproduce the mode matrix and timing baseline. Test scalar and array status capture in real prompt loops and confirm host theme boundaries. | **M0** · R01–R03 have repeatable fixtures and an agreed status contract. Owners review the performance limits. | Keep the current build and test evidence. |
-| 1 · M0 | Define one registry, separate appearance from information, compile lists, migrate built-in definitions and validate the new grammar in isolation. | **M1** · R04, R07, R12 and R14 pass component checks. Reject malformed plans before publication. | Keep the current compiler as the released version. |
-| 2 · M1 | Implement measured row composition, safe literal encoding, joins, fill, foregrounds, backgrounds and final input. | **M2** · R05, R06, R08, R09, R15 and R16 pass deterministic fixtures and interactive resize trials. | Return to the verified M1 checkpoint and defer cutover. |
-| 3 · M2 | Add icon maps and the three opt-in readings. Exercise missing sensors and narrow displays. | **M3** · R10 and R17–R20 pass with collected timing, I/O and fallback evidence. | Isolate the failing provider or glyph and repeat the gate. |
-| 4 · M3 | Complete native presets, save-as, custom selection, preview, reload, help, status and diagnostics. | **M4** · R11–R15 pass both modes, concurrent saves, interrupted writes and read-back tests. | Discard only test fixtures. Leave user files untouched. |
-| 5 · M4 | Exercise the migration guide, update the example and README together, repeat mechanical checks, regression tests and operator trials. | **M5** · R01–R21 pass on the release candidate, including the rollback drill. Record disposition separately. | Restore the verified pre-upgrade pair. Keep the host default available. |
+Collect enabled, placed telemetry blocks once per prompt render using strictly pure-Bash file reads (`read`, `mapfile`) against fixed read-only Linux kernel interfaces—**zero command substitution (`$(...)`) and zero external forks**. Readings are point-in-time prompt snapshots; idle prompts perform zero polling.
 
-**Verification gate.** Require the Bash source verifier across the selected files, explicit status and stream assertions, synthetic readings and exact visible-cell fixtures. Include disabled blocks, invalid enums and bytes, name collisions, save races, paths with punctuation, a detached Git head, noninteractive startup and a host without a theme. For each requirement record the tested revision, environment, expected and observed outcome and residual risk. Reproduce failures before changing the fixture.
-
-**Operator validation gate.** In standalone and integrated shells, create a file from scratch, customize a copy of `system`, switch to `blocks`, hide and restore Git, remove an optional data source, resize during input, recall a wrapped command, switch back to the host default and recover from an invalid edit. Cover real UTF-8 and ASCII-only presentation, optional Nerd Font Mono, no color and the actual operator's terminal. Confirm the path, errors and typing position remain recognizable. Stop promotion on a failed case. Recheck affected cases and then the full matrix.
-
-**Retirement.** Switch the host to `default` or `distro` or release the standalone hook before removing its opt-in. Verify no prompt-k hook, pending process or startup dependency remains. User presets and maps remain user data. Removing them requires a separate operator decision.
-
-## Review record
-
-| Question | State | Resolution or evidence required |
+| ID | Kernel interface and calculation | Boundary and caching behavior |
 | --- | --- | --- |
-| Must three rows always follow a fixed content split? | `resolved` | The requester chose a native convention with free custom composition. |
-| May the editable row have a right column? | `resolved` | The requester restricted right columns to upper rows. This also governs single-line prompts. |
-| Which new readings, persistence and migration are in scope? | `resolved` | The requester chose CPU, memory and battery when available, editable files with explicit save-as, and direct migration without aliases. |
-| Can the current integration preserve both status and peer-provided context? | `open` | M0 must resolve the observed scalar case. Confirm hook ordering and host palette isolation with both maintainers before fixing the interface. |
-| Is terminal fidelity adequate across the target fonts and widths? | `open` | At M2 and M5 test the right edge, unknown widths, wrapping and mark behavior. Require readable fallback and a usable editing line. |
-| Can the proposed cost and asset constraints be met? | `open` | At M3 measure real sensor latency, confirm bounded work and verify the licenses of any shipped mappings. |
+| `time` | Pure Bash builtin `printf -v now '%(%H:%M:%S)T' -1` (or `%(%H:%M)T` when `TIME_FORMAT=hm`) | Reuses `pk_context.sh:429-432`. Zero forks. |
+| `cpu` | First line (`cpu ...`) of `/proc/stat` via `read -r`: `busy = d(user + nice + system + irq + softirq)`, `total = busy + d(idle + iowait + steal)`; report rounded `100 * busy / total` across the interval since the previous prompt render | Do not double-count `guest`/`guest_nice`. First render establishes baseline and emits nothing (never `sleep`). Skip zero `total` or decreasing counter (`iowait` can decrease); reset baseline on read error, `disable`, or teardown. (`Q08` tracks `/proc/loadavg` as a stateless alternative.) |
+| `memory` | Single pass `while IFS= read -r` over `/proc/meminfo` extracting `MemTotal` and `MemAvailable` in matching `kB` units; report rounded `100 * (total - available) / total` | Skip missing, non-numeric, mismatched-unit, or `total <= 0` values; clamp ratio to `0..100`; display genuine `0%`. |
+| `battery` | Iterate `/sys/class/power_supply/*` with pure-Bash globbing and `read -r`: require `type == Battery`, exclude `scope == Device` (peripherals) and `present == 0`; read integer `capacity` (`0..100`) | Missing `present` means present. Format multiple system batteries in deterministic lexical device order separated by `/` (never average unequal packs). Cache valid reading in memory for a bounded `10`-second TTL via Bash `EPOCHSECONDS` (zero background timers) to shield against slow ACPI/EC sysfs latency; invalidate on `reload`/`disable`/`teardown`. |
 
-No formal disposition has been recorded. The repository owner can request revision, defer, reject or accept the design after review. Silence does not resolve an open issue. Record any decision with its date, scope, conditions and development handoff. Implementation, release and installation remain separate actions.
+**Verification test vectors:** `12` busy ticks + `88` idle ticks -> `12%`; `MemTotal=1000`, `MemAvailable=660` -> `34%`; system `BAT0=87` + peripheral `hidpp_battery_0` (`scope=Device`, `capacity=20`) -> `87%`; `BAT0=87` + `BAT1=45` -> `87%/45%`; desktop with zero system batteries -> block omitted cleanly with zero stray separator. References: Linux `proc_stat(5)`, `proc_meminfo(5)`, [sysfs power supply ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power), and [power_supply_core.c scope handling](https://github.com/torvalds/linux/blob/master/drivers/power/supply/power_supply_core.c).
+
+## Alternatives considered and tradeoffs
+
+### Reference research and component crosswalk
+
+Eight upstream prompt and typography projects were inspected against primary sources on `2027-01-01` to ground component boundaries and avoid unnecessary complexity:
+
+| Reference project | Inspected primary mechanism | Architectural decision for `prompt-k` |
+| --- | --- | --- |
+| [Tide](https://github.com/IlanCosman/tide/blob/main/functions/_tide_print_item.fish) & [height config](https://github.com/IlanCosman/tide/blob/main/functions/tide/configure/choices/lean/lean_prompt_height.fish) | `tide_left_prompt_items` / `tide_right_prompt_items`, `prompt_connection`, `left_prompt_frame`, and distinct `separator_same_color` vs. `separator_diff_color`. | Adopt row-height decoupling, ordered left/right lists, repeating column fill, and distinct same-background vs. differing-background neighbor joins. |
+| [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts/blob/main/readme.md) & [license audit](https://github.com/ryanoasis/nerd-fonts/blob/main/license-audit.md) | Private Use Area glyph patching with varying glyph widths (`Mono` vs. proportional) and heterogeneous upstream font licenses. | **Evaluated and explicitly excluded.** Eliminates PUA width ambiguity, missing-glyph tofu boxes, external font dependencies, and third-party glyph license maintenance by restricting `prompt-k` strictly to OS-native Unicode and ASCII. |
+| [Pure](https://github.com/sindresorhus/pure/blob/main/readme.md) | Selective SSH/root identity, clear minimal prompt mark, and color-independent readability. | Keep conditional SSH/root identity, clean input row, and text-paired error feedback. |
+| [Hydro](https://github.com/jorgebucaran/hydro/blob/main/README.md) | Decouples symbols from color slots and compresses Git dirty/tracking markers into terse indicators. | Retain independent `OPT_GIT_*` modifiers and measure synchronous Bash latency before ever considering async workers. |
+| [Starship](https://github.com/starship/starship/blob/main/docs/config/README.md#fill) & [right prompt](https://github.com/starship/starship/blob/main/docs/advanced-config/README.md#enable-right-prompt) | Declarative `$fill`, per-module `style`/`symbol`, named palettes, and separate upper-row fill vs. input-line right prompt. | Adopt upper-row repeating fill and declarative per-block styling; avoid fragile Bash Readline input-line right-prompt hacks. |
+| [Spaceship](https://github.com/spaceship-prompt/spaceship-prompt/blob/master/docs/config/prompt.md#prompt-order) | Ordered section list with per-section `prefix`, `suffix`, and `color` decoupled from section logic. | Adopt ordered block ID lists (`LINE_n_LEFT`/`RIGHT`) with per-block `OPEN`/`CLOSE`/`MARKER`/`FG`/`BG`. |
+| [Synth Shell](https://github.com/andresgongora/synth-shell/blob/master/.gitmodules) | Maintains the prompt as an independent modular repository consumable by a parent shell suite. | Preserve optional bundle interface and independent standalone/integrated release testing. |
+| [Synth Shell Prompt](https://github.com/andresgongora/synth-shell-prompt/blob/master/synth-shell-prompt/synth-shell-prompt.sh) | `printSegment` pairs current and next segment backgrounds to color transition boundaries cleanly. | Apply neighbor-bg transition logic post-filtering in one encoder (`pk_render.sh`), using strictly OS-native block/pointer characters instead of PUA glyphs. |
+
+**Component-to-precedent crosswalk:**
+
+| `prompt-k` component | Upstream precedent |
+| --- | --- |
+| `LINES` (`singleline`/`twoline`/`threeline`) | Tide `lean_prompt_height` |
+| `LINE_n_LEFT` / `LINE_n_RIGHT` | Tide `tide_{left,right}_prompt_items`; Spaceship `SPACESHIP_PROMPT_ORDER` |
+| `LINE_n_PREFIX` / `LINE_n_SUFFIX` | Tide `left_prompt_frame` |
+| `LINE_n_FILL` | Starship `$fill`; Tide `prompt_connection` |
+| `LINE_n_<SIDE>_OPEN` / `CLOSE` | Commissioned reference 2 group brackets (`[ ... ]`) |
+| `BLOCK_<ID>_OPEN` / `CLOSE` / `MARKER` | Spaceship per-section `PREFIX`/`SUFFIX`/`SYMBOL`; Starship module `format`/`symbol` |
+| `LINE_n_<SIDE>_JOIN` / `THIN_JOIN` (`surface`) | Tide `separator_{same,diff}_color`; Synth Shell Prompt `printSegment` |
+| `BLOCK_<ID>_FG` / `BG` / `DELIM_FG` | Starship per-module `style`; Synth Shell per-segment fg/bg config |
+
+### Architecture and test-harness selection
+
+Ratings use an ordinal `1` (poor) to `5` (best fit) engineering judgment before implementation. Required hard gates are portable declarative presets, Readline-safe editing, zero external icon/font dependencies, and independent `bashrc.d` operation.
+
+**Engine architecture comparison:**
+
+| Option | Fit | Maturity | Host safety | Efficiency | Maintenance | Native availability | Tradeoff |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bare `PS1` + Bash builtins | 2 | 5 | 4 | 5 | 2 | 5 | Zero preset registry, validation, or width-aware columns. |
+| Existing `prompt-k` unchanged | 2 | 3 | 4 | 4 | 3 | 5 | Lowest migration cost; cannot express 3 rows, right columns, backgrounds, or custom delimiters/connectors. |
+| External Starship adapter (ISC) | 3 | 4 | 3 | 3 | 2 | 2 | Mature formatter, but introduces a compiled external binary, foreign TOML schema, and bridge lifecycle complexity. |
+| **Extended single Bash engine (Selected)** | **5** | **3** | **4** | **4** | **4** | **5** | Reuses trust checks, parser, hooks, and pure-Bash sensors with zero external binaries; requires disciplined width and PTY tests. |
+
+**Test harness selection (resolving missing `tests/` tree):**
+
+| Option | Fit | Maturity | Host safety | Efficiency | Maintenance | Native availability | Tradeoff |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Native Bash test runner + `script(1)` PTY (Selected)** | **5** | **4** | **5** | **5** | **4** | **5** | Zero third-party dependencies (`util-linux` `script(1)` is standard on Linux); runs directly in isolated subshells and real PTYs; needs small assertion helpers. |
+| `bats-core` + `expect` | 4 | 5 | 4 | 4 | 4 | 2 | Rich TAP reporting and interactive expect scripting, but adds two third-party dependencies requiring explicit owner approval before adoption. |
+
+Select the **native Bash runner (`tests/run_tests.sh`) + `script(1)` PTY fixtures** for Phase 0 so baseline and regression verification require zero external package installs. Revisit `bats-core` or `expect` only if interactive PTY edge cases exceed `script(1)` determinism and the owner explicitly approves adoption.
+
+## Cross-cutting impacts, migration, and risks
+
+### Cross-cutting impact assessment
+
+| Dimension | Assessment | Summary and controlling mechanism |
+| --- | --- | --- |
+| **Security** | Assessed impact (mitigated) | Non-executing literal `KEY=value` parser, closed key/ID/charset allowlists, strict byte/cell length caps, non-symlink owner/`mode & 022 == 0` trust checks, C0/C1 stripping, and two-pass `promptvars` escaping prevent command injection and terminal escape spoofing. Zero network access or privilege escalation. |
+| **Privacy** | Assessed impact (mitigated) | `prompt_k save` serializes only declarative visual/layout keys—never `PWD`, `USER`, `HOST`, `PS1`, environment variables, or sensor values. `OPT_USERHOST_SSH_ONLY` suppresses local identity on screen. |
+| **Reliability** | Assessed impact (mitigated) | Atomic candidate validation before commit, atomic temp-file round-trip on `save`, guaranteed `MARK` retention at extreme widths, and clean fallback to `bashrc.d` default or prior `PS1` on failure. |
+| **Performance** | Assessed impact (budgeted) | Pure-Bash `read`/`mapfile` telemetry, sensor deduplication, battery `10` s `EPOCHSECONDS` cache, and zero steady-state forks outside Git bound redraw latency; real-hardware p95 timings are verified at `M0`, `M3b`, and `M5`. |
+| **Backward compatibility** | Assessed breaking change | Direct breaking cutover (`SHAPE` -> `LINES`, `PRESET=twoline` -> `stacked`, `FEAT_*` -> `BLOCK_*_ENABLED` / `OPT_*`, zero aliases) with explicit migration diagnostics and clean pair rollback. |
+| **Observability** | Assessed improvement | `prompt_k status` and `prompt_k doctor` expose preset source, configured vs. effective height, `SYMBOL_MODE`, active fallback reasons, per-block states, trust modes, and single-render elapsed time. Zero background logs or telemetry export. |
+| **Operational effort** | Assessed moderate | One-time operator config migration and bundle copy; zero third-party font or icon-pack installation or license upkeep. |
+| **Cost** | `not-assessed` | Monetary cost and fleet-wide support effort are not applicable to a single-user MIT local Bash bundle; engineering effort is tracked qualitatively (`S`/`M`/`L`) in the phase table. |
+
+### Performance budget
+
+Baseline measurements on `prompt-k@35fec62` timed `_prompt_k_precmd` (before terminal painting) across three fresh Bash `5.2.37` sessions (`96` cols, `TERM=xterm-256color`, `C.UTF-8`, short path outside Git, synthetic container; `20` warmups discarded, `200` measured iterations via `EPOCHREALTIME`):
+
+| Baseline preset (`35fec62`) | Median range | p95 range |
+| --- | --- | --- |
+| `minimal` | `4.246`–`4.269 ms` | `4.609`–`4.733 ms` |
+| `default` | `7.011`–`7.092 ms` | `7.445`–`7.572 ms` |
+| `ops` | `8.116`–`8.209 ms` | `8.619`–`8.719 ms` |
+
+**Decision limits:** Reproduce paired baseline and candidate timings on the same host at `M0` and `M5`. Unchanged presets (`minimal`, `default`, `ops`) MUST keep median-of-3 p95 within `+20%` of paired baseline. `system` (with `time`, `cpu`, `memory`, `battery` warm) targets p95 `<= 15 ms` outside Git. Independently assert: `0` steady-state subprocesses outside Git, `0` file reads for disabled/unplaced sensors, `0` config disk reads on normal redraw, and at most `1` bounded `git --no-optional-locks` call inside repos (preserving `pk_context.sh:230-246`'s 2-call detached-head edge case only when both Git detail options are off, or improving it after measurement).
+
+### Risk register
+
+| Concern and likelihood | Impact | Control, trigger, and recovery | Proposed reviewer |
+| --- | --- | --- | --- |
+| Shell expansion or escape injection via dynamic text or preset keys · possible | Command execution or terminal corruption | Enforce closed key/charset/length allowlists at parse time; strip C0/C1 and two-pass escape `promptvars` in `pk_segments.sh`; keep prior valid state on failure. | Parser and security reviewer |
+| Terminal font metrics, ambiguous EAW, or resize drift · likely | Line wrap or Readline cursor misalignment | Restrict chrome to verified 1-cell native allowlist; fall back sequentially on unapproved dynamic Unicode; offer `SYMBOL_MODE=ascii`; block release on any PTY wrap/cursor defect. | Terminal operator |
+| Peer `PROMPT_COMMAND` hook ordering or host theme mutation · observed / possible | Missing `[err:N]`, duplicate hooks, or host palette side effects | Resolve scalar/array status capture at `M0` in real PTY loops; read host palette passively without calling `theme_apply` during preview/redraw. | `prompt-k` and `bashrc.d` maintainers |
+| Slow ACPI/EC battery sysfs reads · possible | Noticeable prompt stall on laptops | Pure-Bash `read`, `10` s `EPOCHSECONDS` cache TTL, and latency diff with `battery` on vs. off; operator can run `prompt_k disable battery` immediately. | Provider maintainer |
+| Sensitive host/user context saved or leaked · possible | Unintended disclosure in shared preset files | Serialize strictly layout/style keys in `save`; preserve `OPT_USERHOST_SSH_ONLY`; diagnostics never dump raw values. | Operator |
+| Interrupted `save` or symlink clobber · possible | Corrupted or overwritten preset file | Atomic `0600` temp file in destination `0700` dir, round-trip validation before publish, `--force` required strictly for regular user-owned files, built-in names reserved. | Storage maintainer |
+| Schema drift between built-ins and parser · low (mitigated) | Inconsistent behavior between native and user presets | All native presets live in `presets/*.conf` parsed by the identical reader; test suite loads all eight built-ins identically to custom files. | Project maintainer |
+
+### Direct migration guide
+
+This is a breaking release with **zero** legacy aliases, dual parsers, or automatic config rewrites. Retain the previous `prompt-k` bundle and `prompt.conf` pair until the new bundle passes verification in a separate test copy; never edit a live `$HOME/.bashrc` during migration trials. Automatic narrow-width collapse from multi-row to single-row is retired; declared `LINES` height is preserved across widths.
+
+| Existing v1 input | New v2 input or action | Verification |
+| --- | --- | --- |
+| `SHAPE=inherit` | Remove the key. | Selected preset owns `LINES`. |
+| `SHAPE=singleline` or `SHAPE=twoline` | Set `LINES=singleline` or `LINES=twoline` (or `LINES=threeline`). | Verify row count and projection in `prompt_k status` and `preview`. |
+| `SHAPE=boxed` | Set `PRESET=framed` (or customize a copy of `framed`). | Confirm `2` rows, `+--` prefix, `--` join, `--+` suffix, and `+--$`. |
+| `PRESET=twoline` | Set `PRESET=stacked`. | Eliminates ambiguity with `LINES=twoline`; confirms 2-row ASCII layout. |
+| `SYMBOLS=ascii\|brackets\|plain` | Remove key; customize delimiters/joins in a preset file or choose `SYMBOL_MODE=ascii\|unicode\|auto`. | Confirm visual chrome renders as intended in `preview`. |
+| `FEAT_<BLOCK_ID>=true\|false` | Use `BLOCK_<BLOCK_ID>_ENABLED=true\|false`. | Confirm toggle state in `prompt_k status`. |
+| `FEAT_USERHOST_SSH_ONLY`, `FEAT_GIT_DIRTY`, `FEAT_GIT_AHEAD_BEHIND`, `FEAT_ROOT_MARK` | Use `OPT_USERHOST_SSH_ONLY`, `OPT_GIT_DIRTY`, `OPT_GIT_AHEAD_BEHIND`, `OPT_ROOT_MARK`. | Confirm modifier behavior in `status` and `preview`. |
+| `prompt_k shape <val>` | Use `prompt_k lines <singleline\|twoline\|threeline>` or `prompt_k preset framed`. | Old `shape` subcommand returns status `2` with migration hint. |
+| Full copy of old `prompt.conf.example` | Keep only intentional overrides in `prompt.conf`. | Switch between two presets and confirm their distinct defaults remain intact. |
+
+**Failure and rollback boundary:** Any deprecated key (`SHAPE`, `SYMBOLS`, `FEAT_*`) or invalid value stops file load atomically with a targeted migration diagnostic naming the deprecated key and replacement. On first activation failure, standalone keeps prior `PS1` and `bashrc.d` falls back cleanly to its built-in default. Live `reload` failure keeps the prior compiled plan active. Roll back cleanly by restoring the preserved v1 bundle directory and v1 `prompt.conf` together; v2 custom presets in `$XDG_CONFIG_HOME/prompt-k/presets/` remain untouched user data.
+
+### Phased delivery, deliverables, and milestones
+
+Each phase starts strictly after its prerequisite gate closes. All phases enforce static checks (`bash -n`, `shellcheck`, `gitleaks`) and the committed `tests/run_tests.sh` suite. Effort estimates are relative (`S`: small, `M`: medium, `L`: large).
+
+| Phase (Prereq · Effort) | Concrete deliverables | Definition of done and verification gate | Reversal boundary |
+| --- | --- | --- | --- |
+| **Phase 0** (Approved RFC · `S`) | `tests/run_tests.sh`, `tests/test_lifecycle.sh`, `tests/test_pty_hooks.sh`, baseline timing capture script | **M0:** Reproducible offline test harness committed; `R01`–`R03` & `R22` pass on baseline; scalar/dense/sparse `PROMPT_COMMAND` status-capture design proved in real `script(1)` PTYs; baseline p95 timings recorded. | Retain test suite; zero production runtime files changed. |
+| **Phase 1** (`M0` · `M`) | Updated `prompt_k.sh` parser & schema validator, `lib/bash/pk_segments.sh` 16-ID registry, `lib/bash/pk_layout.sh` compiler, `tests/test_parser_layout.sh` | **M1:** `R04`, `R07`, `R12` (parsing), `R14` (isolation), `R15` (parser) pass; `userhost` mutual exclusion, length/charset caps, and closed `prompt.conf` vs. preset schemas verified. | Keep v1 compiler as release candidate. |
+| **Phase 2** (`M1` · `L`) | Updated `lib/bash/pk_render.sh` (color slots/ANSI/hex, `surface` transitions, delimiter/connector styling, `\[...\]` safety) & `lib/bash/pk_composed.sh` (multi-row, 2-column cell fitter, shedding), `tests/test_render_fit.sh` | **M2:** `R05`, `R06`, `R08`, `R09`, `R15` (encoder), `R16` pass deterministic cell fixtures and interactive PTY wrap/resize trials; swapping `(cwd)` -> `[cwd]` and `──` -> `-` -> `─╼➤` verified. | Return to `M1` checkpoint; defer cutover. |
+| **Phase 3a** (`M2` · `S`) | Native OS 1-cell Unicode allowlist table & deterministic ASCII downgrade mapper in `lib/bash/pk_render.sh`, `tests/test_native_symbols.sh` | **M3a:** `R10` passes across `UTF-8`, `LC_ALL=C`, `TERM=dumb`, and `SYMBOL_MODE=ascii`; zero PUA/emoji/external-icon codepaths; non-allowlisted chrome rejected fail-closed. | Revert symbol allowlist commit cleanly. |
+| **Phase 3b** (`M3a` · `M`) | Pure-Bash `cpu`, `memory`, `battery` (with `10` s `EPOCHSECONDS` TTL) in `lib/bash/pk_context.sh`, synthetic sysfs/procfs fixtures `tests/test_telemetry.sh` | **M3b:** `R17`–`R20` pass with verified zero subprocesses outside Git, synthetic boundary vectors, and paired p95 timings within budget. | Isolate or disable failing provider and re-run `M3b`. |
+| **Phase 4** (`M3b` · `M`) | Declarative `presets/{default,minimal,compact,stacked,framed,ops,blocks,system}.conf`, updated `lib/bash/prompt_k_cli.sh` (`presets`, `lines`, `save [--force]`, enhanced `status`/`doctor`), `tests/test_presets_save.sh` | **M4:** `R11`–`R15` pass both standalone and integrated modes, atomic `save` / `save --force`, reserved-name protection, symlink refusal, race tests, and isolated `preview`. | Discard test fixtures; user preset dir untouched. |
+| **Phase 5** (`M4` · `S`) | Updated `prompt.conf.example`, `README.md`, migration diagnostics, full regression & operator PTY checklist `tests/test_migration_e2e.sh` | **M5:** `R01`–`R22` pass end-to-end (`bash -n`, `shellcheck`, `gitleaks`, `doc-creator --check-markdown`, `tests/run_tests.sh`), including rollback drill and operator terminal validation across dark/light themes, `UTF-8`, `ASCII`, and `NO_COLOR`. | Restore preserved v1 bundle + `prompt.conf` pair; host default stays intact. |
+
+**Retirement:** Switch `bashrc.d` to `PROMPT_STYLE=default` or `distro`, or remove the standalone `init.sh` opt-in from `$HOME/.bashrc`, open a fresh shell, verify zero `prompt-k` hooks remain, and remove the bundle directory. User files in `$XDG_CONFIG_HOME/prompt-k/presets/` remain user-owned data removed only on explicit operator action.
+
+## Open questions, review feedback, and disposition
+
+| ID | Question or design decision | State | Resolution or owner input required |
+| --- | --- | --- | --- |
+| `D01` | Eliminate external icon packs / Nerd Fonts and use strictly OS-native characters, box drawing, arrows, and ASCII art? | `resolved` | Explicitly instructed by requester in revision mission: zero external icon integration; native OS glyphs and ASCII art only. |
+| `D02` | Must all block delimiters, group delimiters, connectors, line connectors, fill, and mark be freely replaceable? | `resolved` | Explicitly instructed by requester: every delimiter (`(block)` -> `[block]`) and connector (`──` -> `-` -> `─╼➤`) is mutable declarative data. |
+| `D03` | Replace `shape` with `lines` (`singleline`, `twoline`, `threeline`) and decouple framing? | `resolved` | Explicitly commissioned in item 2; `framed` ships as native 2-row preset replacing `boxed`. |
+| `D04` | Keep `prompt-k` and `bashrc.d` bidirectionally independent and optional? | `resolved` | Explicitly commissioned; zero `bashrc.d` source modifications required. |
+| `Q01` | Confirm restricting right columns strictly to upper rows (no right-aligned block on the final input row, including `singleline`)? | `open` | Proposed: yes (protects Readline cursor sync without fragile escape hacks). Owner confirmation required. |
+| `Q02` | Should session CLI include `prompt_k set <KEY> <value>` (reusing the strict validator) in addition to editing saved `.conf` files? | `open` | Proposed: omit in v2.0 to keep minimal scope (item 11), or include if live delimiter/connector tweaking from the CLI is desired before `save`. |
+| `Q03` | Confirm `prompt_k save --force <name>` for atomic updates of user-owned presets (vs. interactive overwrite prompt)? | `open` | Proposed: non-interactive `--force` flag (scriptable, explicit, zero stdin blocking) while keeping built-in names reserved. |
+| `Q04` | When an upper row has zero visible blocks (for example all row-1 sensors disabled or absent), keep the bare line prefix (`┌──`) or collapse that row's chrome while preserving or omitting the blank row? | `open` | Proposed: omit dangling row chrome (`┌──`) when an upper row has zero visible blocks so no stray empty frame bar appears; confirm whether to suppress the blank line itself or keep fixed height. |
+| `Q05` | Should `exit_status` optionally display a success glyph (`✓` / `ok` as in reference 2) and should `MARK` optionally switch to `ERROR` color on nonzero `$?`? | `open` | Proposed: default off (`exit_status` appears only on nonzero `$?`, matching baseline); optional boolean controls (`OPT_EXIT_SHOW_OK`, `OPT_MARK_ERROR_COLOR`) can be added if confirmed. |
+| `Q06` | Should `cwd` support splitting path segments with thin dividers (`~ › src › app` as in reference 1), or stay single-string `PATH_STYLE`? | `open` | Proposed: keep single-string `PATH_STYLE` (`full`, `short`, `basename`) in v2.0 for minimal scope; confirm if segment-split formatting is required. |
+| `Q07` | Confirm renaming legacy preset `twoline` to `stacked` (avoiding collision with `LINES=twoline`) and adding native `framed`? | `open` | Proposed: `stacked` + `framed`. Owner may specify a preferred name before Phase 4. |
+| `Q08` | Keep `cpu` as inter-prompt `/proc/stat` busy `%` (blank on very first shell prompt) or offer/substitute stateless 1-minute `/proc/loadavg`? | `open` | Proposed: keep `/proc/stat` busy `%` (matches `%` reading in reference 2); confirm if `/proc/loadavg` is preferred. |
+| `Q09` | Resolve scalar `PROMPT_COMMAND` status capture vs. peer context refresh order at M0? | `open` | Blocking technical gate at M0: prove two-hook capture+render vs. single-hook ordering in real PTY tests with `direnv`/`zoxide`-like peers before locking `prompt_k.sh`. |
+
+**Disposition:** `draft` — no formal approval has been recorded. Implementation, release, and host installation remain unauthorized until the repository owner resolves blocking open questions (`Q01`–`Q09`) and records an explicit disposition (`accepted`, `rejected`, or `deferred`) with date, scope, and downstream handoff target.
+
+## Baseline evidence appendix
+
+### Inspected codebase baseline
+
+Verified against `prompt-k@35fec62` (architecture draft commit `1739008`) and `bashrc.d@5e488bb`. Paths are relative to their owning repository.
+
+| Verified source evidence | Architectural implication |
+| --- | --- |
+| `prompt-k/README.md:15-19,31-38,173-215` and `prompt-k/prompt.conf.example:1-83` | Establish Bash `5.2+`, strict printable ASCII, `5` presets, `12`-subcommand session CLI, and strict `25`-key non-executing `KEY=value` contract. |
+| `prompt-k/init.sh:25-91` and `prompt-k/prompt_k.sh:177-194,376-435,455-560,628-724` | Both standalone and integrated entry paths share trust checks, config loading, and hooks; baseline publishes `PROMPT_K_CONFIG` before recompilation and appends `_prompt_k_precmd` last. |
+| `bashrc.d/loader.sh:61-124`, `bashrc.d/lib/safe_source.sh:69-106`, `bashrc.d/modules/prompt.sh:43-140,156-168` | Host validates `custom.d/prompt/prompt_k/prompt_k.sh`, supports fallback `stat` checks for nested bundle files (`presets/*.conf`), and restores built-in `default` or `distro` cleanly on failure or teardown with zero `bashrc.d` edits. |
+| `prompt-k/lib/bash/pk_composed.sh:24-101,210-291,455-517` and `pk_layout.sh:24-33,102-130,249-284` | Built-in presets live in code; `boxed` emits identical single newline to `twoline`; narrow mode forces `singleline`; segment order and separators are hardcoded. |
+| `prompt-k/lib/bash/pk_segments.sh:24-37,50-79,152-183,252-266` and `pk_context.sh:230-246,308-316,383-432` | Context already collects separate `user`, `host`, and builtin `time`, while `pk_segments.sh` bundles `userhost` and hardcodes brackets and prompt mark. |
+| `prompt-k/lib/bash/pk_render.sh:195-231,250-319,325-412` and `prompt_k_cli.sh:24-42,548-595,644-667` | Single-slot foreground rendering with no background/transition encoder; `pk_render_resolve_palette` invokes host `theme_apply` for explicit host themes; CLI toggles mix blocks and modifiers. |
+
+### Reproduced baseline behavior
+
+Observed in private byte-verified copies under Bash `5.2.37` with disposable `$HOME`, `--noprofile --norc`, pseudo-terminal loops, synthetic container context, and bounded Git discovery (results apply strictly to the tested fixtures):
+
+| Baseline probe | Observed result |
+| --- | --- |
+| Standalone, host `default` without bundle, host missing bundle, and host with bundle across scalar and indexed `PROMPT_COMMAND` | All `8` matrix cases passed; repeated activation attached one hook; host run without `theme` module used standalone palette and restored `distro`. |
+| Toggle Git, preview another preset, disable/re-enable engine, switch styles | Git left/rejoined active sensor set; `preview` left `PS1` untouched; disable/teardown restored prior `PS1` and peer hooks. |
+| Native presets at `96` cols; `boxed` at `59` vs. `60` cols | `default`/`minimal`/`compact` rendered 1 row; `twoline`/`ops` rendered 2 rows; `boxed` collapsed from 2 rows at `60` cols to 1 row at `59` cols. |
+| Unknown key on reload/bundle, `NO_COLOR=1`, non-interactive sourcing | Reload returned `1` preserving active state; host fell back to `default`; `NO_COLOR` suppressed ANSI; non-interactive exited `0` silently. |
+| `false` in real PTY loop with prior scalar vs. array `PROMPT_COMMAND` peer | Scalar peer hook masked `[err:1]` despite next command observing `$? = 1`; indexed array peer preserved `[err:1]`. Basis for M0 hook-order gate (`R03`, `Q09`). |
+| Bash `${#str}` vs. GNU `wc -L` under `C.UTF-8` | `a` (`1`/`1`), `界` (`1`/`2`), `e` + combining acute (`2`/`1`); all curated native OS box-drawing/block/arrow allowlist glyphs verified `wc -L = 1` under `C.UTF-8`. |
